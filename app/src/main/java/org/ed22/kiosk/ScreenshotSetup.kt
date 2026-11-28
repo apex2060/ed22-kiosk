@@ -33,6 +33,8 @@ object ScreenshotSetup {
 
     fun blocksLeave(ctx: Context): Boolean = ScreenshotSetupPlan.blocksLeave(Prefs.screenshotSetup(ctx))
 
+    fun isOpen(ctx: Context): Boolean = ScreenshotSetupPlan.isOpen(Prefs.screenshotSetup(ctx))
+
     fun hidesCover(ctx: Context): Boolean = ScreenshotSetupPlan.hidesCover(Prefs.screenshotSetup(ctx))
 
     /** start() or the remote command. [id] defaults to now (epoch ms) for the JS helper. */
@@ -85,8 +87,9 @@ object ScreenshotSetup {
         val next = ScreenshotSetupPlan.afterTryGrant(s, System.currentTimeMillis(), ShotService.ready)
         save(c, next)
         schedule(c, next)
-        // The page shows success from this return (or the screenshotSetup event) and calls kiosk.goHome().
-        if (next.phase != ScreenshotSetupPlan.Phase.ON) {
+        // The page that called this is already the setup page: it shows the steps (or success) from this return and the
+        // screenshotSetup event. Do not loadUrl it again: a reload restarts the page at the PIN keypad.
+        if (ScreenshotSetupPlan.loadSetupUrlAfterTryGrant(next)) {
             pendingPage = true
             openPage(c)
         }
@@ -138,10 +141,14 @@ object ScreenshotSetup {
     fun onKioskInFront(activity: MainActivity) {
         enforce(activity)
         val s = Prefs.screenshotSetup(activity)
-        if (pendingHome || s?.phase == ScreenshotSetupPlan.Phase.TIMEOUT || s?.phase == ScreenshotSetupPlan.Phase.CANCEL) {
+        if (s?.phase == ScreenshotSetupPlan.Phase.TIMEOUT || s?.phase == ScreenshotSetupPlan.Phase.CANCEL) {
+            val bringHome = pendingHome
             pendingHome = false
-            pendingPage = false
-            activity.goHome()
+            pendingPage = false // do not reopen the setup URL after Home / cancel
+            val here = if (webViewIsReady(activity)) activity.webView.url.orEmpty() else ""
+            // Leave the setup page once. Do not reload START_URL on later resumes, and never bounce back to setup.
+            if (bringHome || "setup=screenshots" in here) activity.goHome()
+            activity.updateLockOverlay() // restore a policy.locked cover now that hidesCover is false
             return
         }
         if (pendingPage || s?.phase == ScreenshotSetupPlan.Phase.PIN || s?.phase == ScreenshotSetupPlan.Phase.STEPS
@@ -150,7 +157,9 @@ object ScreenshotSetup {
             if (webViewIsReady(activity)) {
                 val here = activity.webView.url.orEmpty()
                 // Stay on the setup page (including after Settings, so the page can show success).
-                if ("setup=screenshots" !in here) activity.webView.loadUrl(ScreenshotSetupPlan.SETUP_URL)
+                if (ScreenshotSetupPlan.loadSetupUrlOnKioskInFront(s, here)) {
+                    activity.webView.loadUrl(ScreenshotSetupPlan.SETUP_URL)
+                }
             }
         }
         activity.updateLockOverlay()

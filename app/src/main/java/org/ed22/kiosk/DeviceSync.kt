@@ -51,6 +51,8 @@ object DeviceSync {
     private const val PREFS = "kiosk_account"
     private const val KEY_DOC = "deviceDocId"
     private const val KEY_POLICY = "policy"
+    /** Parent-given device name (`title` on the explorerDevices doc). Cleaned, max 80. */
+    private const val KEY_TITLE = "title"
     /** The policy pushed by the page with kiosk.policy.set (see [setLocalPolicy]). */
     private const val KEY_LOCAL_POLICY = "localPolicy"
     private const val KEY_COMMAND = "lastCommandId"
@@ -105,6 +107,9 @@ object DeviceSync {
     fun deviceDocId(ctx: Context = app): String? = prefs(ctx).getString(KEY_DOC, null)
     fun isSignedIn() = auth.currentUser != null && deviceDocId() != null
 
+    /** Cached, cleaned `title` from the device doc, or `""` when unsigned / never received / blank. */
+    fun deviceTitle(ctx: Context = app): String = prefs(ctx).getString(KEY_TITLE, "") ?: ""
+
     private fun stored(ctx: Context, key: String): JSONObject? =
         prefs(ctx).getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
@@ -153,7 +158,7 @@ object DeviceSync {
         auth.signInWithCustomToken(token)
             .addOnSuccessListener {
                 if (!docId.isNullOrBlank() && docId != deviceDocId()) {
-                    prefs(app).edit().putString(KEY_DOC, docId).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).apply()
+                    prefs(app).edit().putString(KEY_DOC, docId).remove(KEY_TITLE).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).apply()
                 }
                 startListener()
                 reportStatus(app)
@@ -170,7 +175,7 @@ object DeviceSync {
         auth.signOut()
         // Visit timers are cleared; the parent-menu hol.on flag and group path are in a different file and stay.
         HolVisit.clearLocal(app)
-        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
+        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
         listenerStatus = "Not signed in"
         applyPolicy()
     }
@@ -233,7 +238,11 @@ object DeviceSync {
             val policy = (toJson(snap.get("policy")) as? JSONObject) ?: JSONObject()
             // Group explorer docs write command at the top level; personal docs keep it under policy.command.
             (toJson(snap.get("command")) as? JSONObject)?.let { policy.put("command", it) }
-            prefs(app).edit().putString(KEY_POLICY, policy.toString()).apply()
+            // Title before applyPolicy so a rename while the cover is up refreshes through the policy listener.
+            prefs(app).edit()
+                .putString(KEY_POLICY, policy.toString())
+                .putString(KEY_TITLE, DeviceTitlePlan.clean(snap.get("title")))
+                .apply()
             // Web filter: policy.dns always comes from the doc (kiosk.policy.set never carries it) and is kept in its own
             // prefs, which sign-out and the HOL visit wipe leave alone. Before applyPolicy, so the browser limits are current.
             DnsFilter.onDocPolicy(app, policy.optJSONObject("dns"))

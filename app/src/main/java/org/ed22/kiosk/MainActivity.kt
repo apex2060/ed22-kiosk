@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
     private var hasFocus = false
     private val handler = Handler(Looper.getMainLooper())
     private var lockOverlay: View? = null
+    private var lockName: android.widget.TextView? = null
     private var lockClock: android.widget.TextView? = null
     private var lockDate: android.widget.TextView? = null
     private var lockBattery: android.widget.TextView? = null
@@ -236,7 +237,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this) {
             when {
-                ScreenshotSetup.blocksLeave(this@MainActivity) -> Unit // PIN gate: a child cannot go back to their session
+                ScreenshotSetup.isOpen(this@MainActivity) -> ScreenshotSetup.cancel(this@MainActivity) // leave setup: cancel, then start page
                 customView != null -> hideCustomView()
                 popup != null -> popup?.let { if (it.canGoBack()) it.goBack() else closePopup() }
                 webView.canGoBack() -> webView.goBack()
@@ -614,6 +615,12 @@ class MainActivity : AppCompatActivity() {
             lockIdle.noteScreen(isScreenInteractive())
             val d = resources.displayMetrics.density
             fun dp(v: Int) = (v * d).toInt()
+            val name = android.widget.TextView(this).apply {
+                textSize = DeviceTitlePlan.TEXT_SP
+                setTextColor(android.graphics.Color.WHITE)
+                gravity = android.view.Gravity.CENTER
+                // Same typeface as the date (the default), not the clock's sans-serif-light.
+            }
             val clock = android.widget.TextView(this).apply {
                 textSize = LockScreen.CLOCK_TEXT_SP
                 setTextColor(android.graphics.Color.WHITE)
@@ -661,7 +668,8 @@ class MainActivity : AppCompatActivity() {
             val column = android.widget.LinearLayout(this).apply {
                 orientation = android.widget.LinearLayout.VERTICAL
                 gravity = android.view.Gravity.CENTER_HORIZONTAL
-                addView(clock, android.widget.LinearLayout.LayoutParams(MATCH, WRAP))
+                addView(name, android.widget.LinearLayout.LayoutParams(MATCH, WRAP))
+                addView(clock, android.widget.LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(DeviceTitlePlan.CLOCK_TOP_DP) })
                 addView(date, android.widget.LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
                 addView(battery, android.widget.LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(14) })
                 addView(wifi, android.widget.LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(16) })
@@ -681,6 +689,7 @@ class MainActivity : AppCompatActivity() {
                     rightMargin = side
                 })
             }
+            lockName = name
             lockClock = clock
             lockDate = date
             lockBattery = battery
@@ -690,6 +699,7 @@ class MainActivity : AppCompatActivity() {
             lockOverlay = overlay
             root.addView(overlay, FrameLayout.LayoutParams(MATCH, MATCH))
         }
+        refreshLockName()
         refreshLockClock()
         refreshLockBattery()
         refreshLockWifi()
@@ -710,6 +720,7 @@ class MainActivity : AppCompatActivity() {
         }
         val overlay = lockOverlay ?: return
         lockOverlay = null
+        lockName = null
         lockClock = null
         lockDate = null
         lockBattery = null
@@ -718,6 +729,13 @@ class MainActivity : AppCompatActivity() {
         lockSub = null
         if (::root.isInitialized && overlay.parent === root) root.removeView(overlay)
         syncKeepScreenOn()
+    }
+
+    /** Parent-given device name above the clock. Hidden when the cached title is blank. */
+    private fun refreshLockName() {
+        val title = DeviceSync.deviceTitle(this)
+        lockName?.text = title
+        lockName?.visibility = if (DeviceTitlePlan.nameVisible(title)) View.VISIBLE else View.GONE
     }
 
     /** Device-local clock and date. 12-hour devices use h:mm; 24-hour devices use HH:mm. */
@@ -863,9 +881,12 @@ class MainActivity : AppCompatActivity() {
         if (customView != null) hideCustomView()
         closePopup()
         if (!::webView.isInitialized) return
-        // During the screenshot-setup PIN gate, Home must not send a child back to their session.
-        if (ScreenshotSetup.blocksLeave(this)) webView.loadUrl(ScreenshotSetupPlan.SETUP_URL)
-        else webView.loadUrl(KioskConfig.START_URL)
+        // If screenshot setup is open, cancel it first (Home / goHome must not reload the setup URL).
+        if (ScreenshotSetup.isOpen(this)) {
+            ScreenshotSetup.cancel(this)
+            return
+        }
+        webView.loadUrl(KioskConfig.START_URL)
     }
 
     /** End of a House of Learning visit: clear cache/history/form data on the main WebView and any popup. */
