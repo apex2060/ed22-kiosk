@@ -79,7 +79,7 @@ object RingDevice {
             Log.w(TAG, "tones failed", e)
             why = "no sound: ${e.javaClass.simpleName}"
         }
-        wakeScreen(app)
+        wakeScreen(app, RingPlan.TOTAL_MS + 2_000)
         vibrate(app)
         active = true
         firstTouchGrace = System.currentTimeMillis() + 800  // the touch that woke it must not stop it at once
@@ -120,13 +120,14 @@ object RingDevice {
         return true
     }
 
+    /** Turn the screen on briefly ([holdMs], default 3 s). Used by ring and by screenshot setup. */
     @Suppress("DEPRECATION")
-    private fun wakeScreen(c: Context) {
+    fun wakeScreen(c: Context, holdMs: Long = ScreenshotSetupPlan.WAKE_MS) {
         try {
             val pm = c.getSystemService(PowerManager::class.java)
             wake = pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "ed22kiosk:ring"
-            ).apply { acquire(RingPlan.TOTAL_MS + 2_000) }
+            ).apply { acquire(holdMs) }
         } catch (e: RuntimeException) {
             Log.w(TAG, "wake lock failed", e)
         }

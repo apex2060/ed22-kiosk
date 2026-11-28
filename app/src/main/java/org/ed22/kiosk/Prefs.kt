@@ -58,6 +58,40 @@ object Prefs {
         prefs(ctx).edit().remove(KEY_PLAY_UNTIL).remove(KEY_PLAY_BOOT).commit()
     }
 
+    private const val KEY_SHOT_SETUP_ID = "shotSetupId"
+    private const val KEY_SHOT_SETUP_AT = "shotSetupAt"
+    private const val KEY_SHOT_SETUP_PHASE = "shotSetupPhase"
+    private const val KEY_SHOT_SETUP_OK = "shotSetupOk"
+    private const val KEY_SHOT_SETUP_WHY = "shotSetupWhy"
+    private const val KEY_SHOT_SETUP_PIN_AT = "shotSetupPinAt"
+
+    /** The stored screenshot-setup flow ([ScreenshotSetupPlan]), or null if none has been started. */
+    fun screenshotSetup(ctx: Context): ScreenshotSetupPlan.State? {
+        val p = prefs(ctx)
+        val id = p.getString(KEY_SHOT_SETUP_ID, null) ?: return null
+        val phase = ScreenshotSetupPlan.Phase.fromWire(p.getString(KEY_SHOT_SETUP_PHASE, null)) ?: return null
+        val pinAt = p.getLong(KEY_SHOT_SETUP_PIN_AT, 0L)
+        return ScreenshotSetupPlan.State(
+            id = id,
+            at = p.getLong(KEY_SHOT_SETUP_AT, 0L),
+            phase = phase,
+            ok = p.getBoolean(KEY_SHOT_SETUP_OK, false),
+            why = p.getString(KEY_SHOT_SETUP_WHY, "") ?: "",
+            pinAt = pinAt.takeIf { it > 0L },
+        )
+    }
+
+    fun setScreenshotSetup(ctx: Context, s: ScreenshotSetupPlan.State) {
+        prefs(ctx).edit()
+            .putString(KEY_SHOT_SETUP_ID, s.id)
+            .putLong(KEY_SHOT_SETUP_AT, s.at)
+            .putString(KEY_SHOT_SETUP_PHASE, s.phase.wire)
+            .putBoolean(KEY_SHOT_SETUP_OK, s.ok)
+            .putString(KEY_SHOT_SETUP_WHY, s.why)
+            .apply { if (s.pinAt != null) putLong(KEY_SHOT_SETUP_PIN_AT, s.pinAt) else remove(KEY_SHOT_SETUP_PIN_AT) }
+            .commit()
+    }
+
     /** The child using the tablet (null = parent mode), from kiosk.setActiveChild or the doc's activeStudentId. */
     fun activeStudentId(ctx: Context): String? = prefs(ctx).getString(KEY_STUDENT, null)
 

@@ -177,5 +177,9 @@
         <receiver
             android:name=".PlaySetupAlarmReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".ScreenshotSetupAlarmReceiver"
+            android:exported="false" />
     </application>
 </manifest>

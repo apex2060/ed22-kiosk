@@ -236,6 +236,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this) {
             when {
+                ScreenshotSetup.blocksLeave(this@MainActivity) -> Unit // PIN gate: a child cannot go back to their session
                 customView != null -> hideCustomView()
                 popup != null -> popup?.let { if (it.canGoBack()) it.goBack() else closePopup() }
                 webView.canGoBack() -> webView.goBack()
@@ -301,6 +302,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         handlePause(null, resumeOnly = true).let { (e, had) -> if (e == ParentPause.Entry.END && had) KioskPolicy.apply(this) }
         PlaySetup.onKioskInFront(this) // back from the parent's Google Play setup: lock again
+        ScreenshotSetup.onKioskInFront(this)
         RingDevice.attach()
         AppUsage.end(this)
         if (!::webView.isInitialized) return
@@ -596,7 +598,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // policy.locked, or the active child's screen time is up (the rest cover: when they can use it next).
-        if (isDestroyed || !DeviceSync.coverUp(this)) {
+        if (isDestroyed || ScreenshotSetup.hidesCover(this) || !DeviceSync.coverUp(this)) {
             if (lockOverlay != null) ScreenTime.tick(this, covered = false)
             removeLockOverlay()
             return
@@ -860,7 +862,10 @@ class MainActivity : AppCompatActivity() {
     fun goHome() {
         if (customView != null) hideCustomView()
         closePopup()
-        if (::webView.isInitialized) webView.loadUrl(KioskConfig.START_URL)
+        if (!::webView.isInitialized) return
+        // During the screenshot-setup PIN gate, Home must not send a child back to their session.
+        if (ScreenshotSetup.blocksLeave(this)) webView.loadUrl(ScreenshotSetupPlan.SETUP_URL)
+        else webView.loadUrl(KioskConfig.START_URL)
     }
 
     /** End of a House of Learning visit: clear cache/history/form data on the main WebView and any popup. */

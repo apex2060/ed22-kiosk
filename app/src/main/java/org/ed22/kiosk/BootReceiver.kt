@@ -12,6 +12,7 @@ class BootReceiver : BroadcastReceiver() {
                 Prefs.endPause(context)
                 // Also ends a "Set up Google Play" window and puts the account restrictions back (they survive a reboot).
                 PlaySetup.close(context, bringKioskBack = false)
+                ScreenshotSetup.onBoot(context)
             }
             // After a self-update, reopen the kiosk unless a parent had paused it.
             Intent.ACTION_MY_PACKAGE_REPLACED -> {

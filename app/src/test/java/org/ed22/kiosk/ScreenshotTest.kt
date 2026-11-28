@@ -48,8 +48,8 @@ class ScreenshotTest {
         assertTrue("screenshot" in RemoteCommands.features(false))
         assertFalse("screenshotFull" in RemoteCommands.features(false))
         assertTrue("screenshotFull" in RemoteCommands.features(true))
-        assertEquals(RemoteCommands.FEATURES, RemoteCommands.features(false))
-        assertTrue(RemoteCommands.features(true).containsAll(RemoteCommands.FEATURES))
+        assertEquals(RemoteCommands.FEATURES, RemoteCommands.features(false, sdk = 29))
+        assertTrue(RemoteCommands.features(true, sdk = 29).containsAll(RemoteCommands.FEATURES))
     }
 
     @Test
@@ -83,7 +83,7 @@ class ScreenshotTest {
         // Another app in front: no capture, no bringing the kiosk forward, a readable why.
         val off11 = ScreenshotPlan.plan(31, false, true, kioskInFront = false, front = yt, kioskPkg = kiosk)
         assertFalse(off11.ok)
-        assertEquals("YouTube Kids is open. Turn on Little Explorer in Android Settings › Accessibility to see other apps", off11.why)
+        assertEquals("YouTube Kids is open. Full screen is not set up on this device", off11.why)
         val old = ScreenshotPlan.plan(29, false, true, kioskInFront = false, front = yt, kioskPkg = kiosk)
         assertEquals("YouTube Kids is open; this Android version can only show Little Explorer", old.why)
         assertTrue(ScreenshotPlan.plan(29, false, true, false, null, kiosk).why.startsWith("Another app is open"))

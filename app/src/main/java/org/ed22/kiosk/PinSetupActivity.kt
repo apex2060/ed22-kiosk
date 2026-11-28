@@ -60,9 +60,8 @@ class PinSetupActivity : AppCompatActivity() {
             PinStore.setPin(this, a)
             Toast.makeText(this, "Parent PIN saved", Toast.LENGTH_SHORT).show()
             if (changing) return finish()
-            // adb-granted WRITE_SECURE_SETTINGS can turn the service on with no Settings screen.
-            // The Settings / parent-menu enable path was removed (it did not work reliably).
-            tryEnableShotSilently()
+            // Full-screen screenshots are turned on only after the parent PIN on the /mobile setup page
+            // (kiosk.setupScreenshots.tryGrant). Do not enable silently from first-run PIN setup.
             startActivity(Intent(this, MainActivity::class.java))
             finish()
         }
@@ -78,11 +77,4 @@ class PinSetupActivity : AppCompatActivity() {
         }
     }
 
-    private fun tryEnableShotSilently() {
-        if (android.os.Build.VERSION.SDK_INT < ScreenshotPlan.FULL_SCREEN_SDK) return
-        runCatching { KioskPolicy.allowShotService(this) }
-        if (!ShotService.enabledInSettings(this) && ShotService.enableSilently(this)) {
-            KioskLog.add(this, "setup", "Setup: full-screen screenshots turned on (adb permission)")
-        }
-    }
 }

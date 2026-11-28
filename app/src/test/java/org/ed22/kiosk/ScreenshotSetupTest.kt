@@ -1,0 +1,175 @@
+package org.ed22.kiosk
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScreenshotSetupTest {
+    private val now = 1_800_000_000_000L
+    private val id = now.toString()
+
+    @Test fun featuresOnlyOnAndroid11() {
+        assertFalse("setupScreenshots" in RemoteCommands.FEATURES)
+        assertFalse("setupScreenshots" in RemoteCommands.features(false, sdk = 29))
+        assertFalse("setupScreenshots" in RemoteCommands.features(true, sdk = 26))
+        assertTrue("setupScreenshots" in RemoteCommands.features(false, sdk = 30))
+        assertTrue("setupScreenshots" in RemoteCommands.features(false, sdk = 34))
+        assertEquals(RemoteCommands.FEATURES, RemoteCommands.features(false, sdk = 29))
+        assertTrue(RemoteCommands.features(true, sdk = 30).containsAll(RemoteCommands.FEATURES))
+        assertTrue("screenshotFull" in RemoteCommands.features(true, sdk = 29))
+        assertFalse("screenshotFull" in RemoteCommands.features(false, sdk = 34))
+    }
+
+    @Test fun decideIsTimedAndRunsWhileLocked() {
+        fun cmd(id: Any) = JSONObject().put("id", id).put("type", "setupScreenshots")
+        assertTrue("setupScreenshots" in RemoteCommands.TIMED_TYPES)
+        assertTrue("setupScreenshots" in RemoteCommands.RING_TYPES)
+        val d = RemoteCommands.decide(cmd(now.toString()), null, now + 1_000, locked = false) { false }
+        assertTrue(d.run); assertTrue(d.handled)
+        val locked = RemoteCommands.decide(cmd(now.toString()), null, now + 1_000, locked = true) { false }
+        assertTrue(locked.run); assertTrue(locked.handled)
+        val again = RemoteCommands.decide(cmd(now.toString()), now.toString(), now, false) { true }
+        assertFalse(again.run); assertFalse(again.handled)
+        val old = RemoteCommands.decide(cmd((now - 121_000).toString()), null, now, true) { true }
+        assertFalse(old.run); assertTrue(old.handled)
+        val text = RemoteCommands.decide(cmd("abc"), null, now, true) { true }
+        assertFalse(text.run); assertTrue(text.handled)
+        assertTrue(RemoteCommands.decide(cmd((now - 119_000).toString()), null, now, true) { true }.run)
+    }
+
+    @Test fun startWritesPinOrFailedWhenNoPin() {
+        val pin = ScreenshotSetupPlan.start(hasPin = true, id = id, now = now)
+        assertEquals(ScreenshotSetupPlan.Phase.PIN, pin.phase)
+        assertFalse(pin.ok)
+        assertEquals("", pin.why)
+        assertEquals(id, pin.id)
+        assertEquals(now, pin.at)
+        assertNull(pin.pinAt)
+        val st = ScreenshotSetupPlan.status(pin, full = false)
+        assertEquals("pin", st.phase)
+        assertFalse(st.ok)
+        assertFalse(st.full)
+        assertEquals("", st.why)
+        assertEquals(now, st.at)
+        assertEquals(id, st.id)
+
+        val fail = ScreenshotSetupPlan.start(hasPin = false, id = id, now = now)
+        assertEquals(ScreenshotSetupPlan.Phase.FAILED, fail.phase)
+        assertFalse(fail.ok)
+        assertEquals(ScreenshotSetupPlan.WHY_NO_PIN, fail.why)
+        assertEquals("No parent PIN is set", fail.why)
+        assertFalse(ScreenshotSetupPlan.blocksLeave(fail))
+        assertFalse(ScreenshotSetupPlan.pinTimeoutDue(fail, now + ScreenshotSetupPlan.PIN_MS))
+    }
+
+    @Test fun pinTimeoutAfterFiveMinutesGoesHome() {
+        val s = ScreenshotSetupPlan.start(true, id, now)
+        assertEquals(5 * 60_000L, ScreenshotSetupPlan.PIN_MS)
+        assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now))
+        assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS - 1))
+        assertTrue(ScreenshotSetupPlan.blocksLeave(s))
+        assertTrue(ScreenshotSetupPlan.hidesCover(s))
+        assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS - 1))
+        assertTrue(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS))
+        val t = ScreenshotSetupPlan.onTimeout(s)
+        assertEquals(ScreenshotSetupPlan.Phase.TIMEOUT, t.phase)
+        assertFalse(t.ok)
+        assertEquals(ScreenshotSetupPlan.WHY_TIMEOUT, t.why)
+        assertEquals("Setup timed out; start it again from the device manager", t.why)
+        assertEquals(id, t.id)
+        assertFalse(ScreenshotSetupPlan.blocksLeave(t))
+        assertFalse(ScreenshotSetupPlan.pinTimeoutDue(t, now + 10 * 60_000L))
+        assertEquals(now + ScreenshotSetupPlan.PIN_MS, ScreenshotSetupPlan.alarmAt(s))
+        assertNull(ScreenshotSetupPlan.alarmAt(t))
+    }
+
+    @Test fun tryGrantWritesStepsWhenNotFullAndOnWhenFull() {
+        val s = ScreenshotSetupPlan.start(true, id, now)
+        val steps = ScreenshotSetupPlan.afterTryGrant(s, now + 1_000, full = false)
+        assertEquals(ScreenshotSetupPlan.Phase.STEPS, steps.phase)
+        assertFalse(steps.ok)
+        assertEquals("", steps.why)
+        assertEquals(now + 1_000, steps.pinAt)
+        val st = ScreenshotSetupPlan.status(steps, full = false)
+        assertEquals("steps", st.phase)
+        assertFalse(st.full)
+        assertTrue(ScreenshotSetupPlan.hidesCover(steps))
+        assertFalse(ScreenshotSetupPlan.blocksLeave(steps))
+
+        val on = ScreenshotSetupPlan.afterTryGrant(s, now + 1_000, full = true)
+        assertEquals(ScreenshotSetupPlan.Phase.ON, on.phase)
+        assertTrue(on.ok)
+        assertEquals("", on.why)
+        assertTrue(ScreenshotSetupPlan.status(on, full = true).full)
+        assertEquals("on", ScreenshotSetupPlan.status(on, full = true).phase)
+
+        // A second tryGrant while already on does not move it.
+        assertEquals(ScreenshotSetupPlan.Phase.ON, ScreenshotSetupPlan.afterTryGrant(on, now + 2_000, full = false).phase)
+    }
+
+    @Test fun stepsTimeoutIsFifteenMinutesAfterPin() {
+        val s = ScreenshotSetupPlan.afterTryGrant(ScreenshotSetupPlan.start(true, id, now), now + 2_000, false)
+        assertEquals(ParentPause.SETTINGS_MAX_MS, ScreenshotSetupPlan.STEPS_MS)
+        assertFalse(ScreenshotSetupPlan.stepsTimeoutDue(s, now + 2_000))
+        assertFalse(ScreenshotSetupPlan.stepsTimeoutDue(s, now + 2_000 + ScreenshotSetupPlan.STEPS_MS - 1))
+        assertTrue(ScreenshotSetupPlan.stepsTimeoutDue(s, now + 2_000 + ScreenshotSetupPlan.STEPS_MS))
+        // The PIN timer no longer applies.
+        assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS))
+    }
+
+    @Test fun cancelIsNoOpOnThePinGate() {
+        val pin = ScreenshotSetupPlan.start(true, id, now)
+        assertNull(ScreenshotSetupPlan.afterCancel(pin))
+        val steps = ScreenshotSetupPlan.afterTryGrant(pin, now + 10, false)
+        val c = ScreenshotSetupPlan.afterCancel(steps)
+        assertNotNull(c)
+        assertEquals(ScreenshotSetupPlan.Phase.CANCEL, c!!.phase)
+        assertFalse(c.ok)
+        assertEquals("", c.why)
+        // Already ended: leave as-is.
+        assertEquals(ScreenshotSetupPlan.Phase.TIMEOUT, ScreenshotSetupPlan.afterCancel(ScreenshotSetupPlan.onTimeout(pin))!!.phase)
+    }
+
+    @Test fun settingsAndConnected() {
+        val steps = ScreenshotSetupPlan.afterTryGrant(ScreenshotSetupPlan.start(true, id, now), now + 10, false)
+        val set = ScreenshotSetupPlan.afterOpenSettings(steps, now + 20)
+        assertEquals(ScreenshotSetupPlan.Phase.SETTINGS, set.phase)
+        assertEquals(steps.pinAt, set.pinAt)
+        val on = ScreenshotSetupPlan.onConnected(set)
+        assertEquals(ScreenshotSetupPlan.Phase.ON, on.phase)
+        assertTrue(on.ok)
+        assertEquals("", on.why)
+    }
+
+    @Test fun emptyStatusWhenNothingStored() {
+        val st = ScreenshotSetupPlan.status(null, full = false)
+        assertEquals("", st.phase)
+        assertEquals("", st.id)
+        assertEquals(0L, st.at)
+        assertFalse(st.ok)
+        assertFalse(st.full)
+        val full = ScreenshotSetupPlan.status(null, full = true)
+        assertTrue(full.full)
+    }
+
+    @Test fun statusJsonShape() {
+        val s = ScreenshotSetupPlan.start(true, id, now)
+        val j = ScreenshotSetupPlan.status(s, false).toJson()
+        assertEquals(id, j.getString("id"))
+        assertEquals(now, j.getLong("at"))
+        assertEquals("pin", j.getString("phase"))
+        assertFalse(j.getBoolean("ok"))
+        assertEquals("", j.getString("why"))
+        assertFalse(j.getBoolean("full"))
+    }
+
+    @Test fun whyCodes() {
+        assertEquals("No parent PIN is set", ScreenshotSetupPlan.WHY_NO_PIN)
+        assertEquals("Setup timed out; start it again from the device manager", ScreenshotSetupPlan.WHY_TIMEOUT)
+        assertEquals("Could not turn on full screen (the tablet may be blocking Accessibility for this app)", ScreenshotSetupPlan.WHY_BLOCKED)
+    }
+}

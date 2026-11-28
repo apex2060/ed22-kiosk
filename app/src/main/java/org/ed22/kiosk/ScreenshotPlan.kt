@@ -37,7 +37,7 @@ object ScreenshotPlan {
         if (kioskInFront) return Plan(SCOPE_APP, kiosk, "")
         val label = front?.label?.takeIf { it.isNotBlank() } ?: "Another app"
         return Plan(null, null, if (sdk >= FULL_SCREEN_SDK) {
-            "$label is open. Turn on Little Explorer in Android Settings › Accessibility to see other apps"
+            "$label is open. Full screen is not set up on this device"
         } else {
             "$label is open; this Android version can only show Little Explorer"
         })
