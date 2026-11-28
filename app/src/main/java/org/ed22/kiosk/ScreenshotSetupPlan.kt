@@ -104,9 +104,8 @@ object ScreenshotSetupPlan {
 
     fun onConnected(s: State): State = s.copy(phase = Phase.ON, ok = true, why = "")
 
-    /** null = no-op (still on the PIN gate). */
+    /** Cancel from the PIN pad or the steps. Terminal states are left alone. */
     fun afterCancel(s: State): State? = when (s.phase) {
-        Phase.PIN -> null
         in TERMINAL -> s
         else -> s.copy(phase = Phase.CANCEL, ok = false, why = "")
     }
@@ -117,11 +116,32 @@ object ScreenshotSetupPlan {
         Status(s.id, s.at, s.phase.wire, s.ok || (s.phase == Phase.ON && full), s.why, full || s.phase == Phase.ON)
     }
 
-    /** Back / Home must not leave the setup view. */
-    fun blocksLeave(s: State?): Boolean = s?.phase == Phase.PIN
+    /** True while the parent is in the flow: Back / Home should cancel() and go to the start page (never trap them here). */
+    fun isOpen(s: State?): Boolean =
+        s?.phase == Phase.PIN || s?.phase == Phase.STEPS || s?.phase == Phase.SETTINGS
+
+    /** Kept so existing tests compile; always false — the setup view is leaveable. */
+    fun blocksLeave(s: State?): Boolean = false
 
     /** Hide the device-locked / screen-time cover so the PIN and steps are visible. */
     fun hidesCover(s: State?): Boolean = s?.phase == Phase.PIN || s?.phase == Phase.STEPS
+
+    /**
+     * After cancel / timeout / Home, [updateLockOverlay] must show the lock cover again when the device
+     * is actually locked. The cover stays hidden only while [hidesCover] is true.
+     */
+    fun showsLockCover(s: State?, locked: Boolean): Boolean = locked && !hidesCover(s)
+
+    /**
+     * onKioskInFront must not load [SETUP_URL] after the flow has ended (cancel / timeout).
+     * Still loads it when the flow is in progress (or success, so the page can show Done) and the
+     * current URL is not already the setup page.
+     */
+    fun loadSetupUrlOnKioskInFront(s: State?, currentUrl: String): Boolean {
+        if (s == null || s.phase in TERMINAL && s.phase != Phase.ON) return false
+        if (s.phase != Phase.PIN && s.phase != Phase.STEPS && s.phase != Phase.SETTINGS && s.phase != Phase.ON) return false
+        return "setup=screenshots" !in currentUrl
+    }
 
     fun alarmAt(s: State?): Long? = when (s?.phase) {
         Phase.PIN -> s.at + PIN_MS

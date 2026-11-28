@@ -71,7 +71,8 @@ class ScreenshotSetupTest {
         assertEquals(5 * 60_000L, ScreenshotSetupPlan.PIN_MS)
         assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now))
         assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS - 1))
-        assertTrue(ScreenshotSetupPlan.blocksLeave(s))
+        assertFalse(ScreenshotSetupPlan.blocksLeave(s))
+        assertTrue(ScreenshotSetupPlan.isOpen(s))
         assertTrue(ScreenshotSetupPlan.hidesCover(s))
         assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS - 1))
         assertTrue(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS))
@@ -82,6 +83,9 @@ class ScreenshotSetupTest {
         assertEquals("Setup timed out; start it again from the device manager", t.why)
         assertEquals(id, t.id)
         assertFalse(ScreenshotSetupPlan.blocksLeave(t))
+        assertFalse(ScreenshotSetupPlan.isOpen(t))
+        assertFalse(ScreenshotSetupPlan.hidesCover(t))
+        assertTrue(ScreenshotSetupPlan.showsLockCover(t, locked = true))
         assertFalse(ScreenshotSetupPlan.pinTimeoutDue(t, now + 10 * 60_000L))
         assertEquals(now + ScreenshotSetupPlan.PIN_MS, ScreenshotSetupPlan.alarmAt(s))
         assertNull(ScreenshotSetupPlan.alarmAt(t))
@@ -124,17 +128,45 @@ class ScreenshotSetupTest {
         assertFalse(ScreenshotSetupPlan.pinTimeoutDue(s, now + ScreenshotSetupPlan.PIN_MS))
     }
 
-    @Test fun cancelIsNoOpOnThePinGate() {
+    @Test fun cancelFromPinOrStepsEndsTheFlow() {
         val pin = ScreenshotSetupPlan.start(true, id, now)
-        assertNull(ScreenshotSetupPlan.afterCancel(pin))
-        val steps = ScreenshotSetupPlan.afterTryGrant(pin, now + 10, false)
-        val c = ScreenshotSetupPlan.afterCancel(steps)
-        assertNotNull(c)
-        assertEquals(ScreenshotSetupPlan.Phase.CANCEL, c!!.phase)
-        assertFalse(c.ok)
-        assertEquals("", c.why)
+        val cancelled = ScreenshotSetupPlan.afterCancel(pin)!!
+        assertEquals(ScreenshotSetupPlan.Phase.CANCEL, cancelled.phase)
+        assertFalse(cancelled.ok)
+        assertEquals("", cancelled.why)
+        assertFalse(ScreenshotSetupPlan.isOpen(cancelled))
+        assertFalse(ScreenshotSetupPlan.blocksLeave(pin))
+        // goHome / Back during pin cancel the flow and load START_URL, not the setup URL.
+        assertTrue(ScreenshotSetupPlan.isOpen(pin))
+        assertEquals("https://us.ed22.org/mobile?headless=true", KioskConfig.START_URL)
+        assertFalse("setup=screenshots" in KioskConfig.START_URL)
+        val steps = ScreenshotSetupPlan.afterTryGrant(pin, now + 1_000, full = false)
+        assertTrue(ScreenshotSetupPlan.isOpen(steps))
+        assertEquals(ScreenshotSetupPlan.Phase.CANCEL, ScreenshotSetupPlan.afterCancel(steps)!!.phase)
         // Already ended: leave as-is.
         assertEquals(ScreenshotSetupPlan.Phase.TIMEOUT, ScreenshotSetupPlan.afterCancel(ScreenshotSetupPlan.onTimeout(pin))!!.phase)
+    }
+
+    @Test fun cancelOrTimeoutRestoresTheLockCoverWhenLocked() {
+        val pin = ScreenshotSetupPlan.start(true, id, now)
+        assertTrue(ScreenshotSetupPlan.hidesCover(pin))
+        assertFalse(ScreenshotSetupPlan.showsLockCover(pin, locked = true))
+        assertFalse(ScreenshotSetupPlan.showsLockCover(pin, locked = false))
+        val cancelled = ScreenshotSetupPlan.afterCancel(pin)!!
+        assertFalse(ScreenshotSetupPlan.hidesCover(cancelled))
+        assertTrue(ScreenshotSetupPlan.showsLockCover(cancelled, locked = true))
+        assertFalse(ScreenshotSetupPlan.showsLockCover(cancelled, locked = false))
+        val timed = ScreenshotSetupPlan.onTimeout(pin)
+        assertFalse(ScreenshotSetupPlan.hidesCover(timed))
+        assertTrue(ScreenshotSetupPlan.showsLockCover(timed, locked = true))
+        // After cancel, onKioskInFront must not load the setup URL (no bounce back after Home).
+        assertFalse(ScreenshotSetupPlan.loadSetupUrlOnKioskInFront(cancelled, KioskConfig.START_URL))
+        assertFalse(ScreenshotSetupPlan.loadSetupUrlOnKioskInFront(cancelled, ScreenshotSetupPlan.SETUP_URL))
+        assertFalse(ScreenshotSetupPlan.loadSetupUrlOnKioskInFront(timed, KioskConfig.START_URL))
+        // Still in the flow, and not already on the setup page: load it (e.g. returning from Settings).
+        val steps = ScreenshotSetupPlan.afterTryGrant(pin, now + 1_000, full = false)
+        assertTrue(ScreenshotSetupPlan.loadSetupUrlOnKioskInFront(steps, KioskConfig.START_URL))
+        assertFalse(ScreenshotSetupPlan.loadSetupUrlOnKioskInFront(steps, ScreenshotSetupPlan.SETUP_URL))
     }
 
     @Test fun settingsAndConnected() {
@@ -142,6 +174,8 @@ class ScreenshotSetupTest {
         val set = ScreenshotSetupPlan.afterOpenSettings(steps, now + 20)
         assertEquals(ScreenshotSetupPlan.Phase.SETTINGS, set.phase)
         assertEquals(steps.pinAt, set.pinAt)
+        assertTrue(ScreenshotSetupPlan.isOpen(set))
+        assertFalse(ScreenshotSetupPlan.blocksLeave(set))
         val on = ScreenshotSetupPlan.onConnected(set)
         assertEquals(ScreenshotSetupPlan.Phase.ON, on.phase)
         assertTrue(on.ok)

@@ -237,7 +237,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this) {
             when {
-                ScreenshotSetup.blocksLeave(this@MainActivity) -> Unit // PIN gate: a child cannot go back to their session
+                ScreenshotSetup.isOpen(this@MainActivity) -> ScreenshotSetup.cancel(this@MainActivity) // leave setup: cancel, then start page
                 customView != null -> hideCustomView()
                 popup != null -> popup?.let { if (it.canGoBack()) it.goBack() else closePopup() }
                 webView.canGoBack() -> webView.goBack()
@@ -881,9 +881,12 @@ class MainActivity : AppCompatActivity() {
         if (customView != null) hideCustomView()
         closePopup()
         if (!::webView.isInitialized) return
-        // During the screenshot-setup PIN gate, Home must not send a child back to their session.
-        if (ScreenshotSetup.blocksLeave(this)) webView.loadUrl(ScreenshotSetupPlan.SETUP_URL)
-        else webView.loadUrl(KioskConfig.START_URL)
+        // If screenshot setup is open, cancel it first (Home / goHome must not reload the setup URL).
+        if (ScreenshotSetup.isOpen(this)) {
+            ScreenshotSetup.cancel(this)
+            return
+        }
+        webView.loadUrl(KioskConfig.START_URL)
     }
 
     /** End of a House of Learning visit: clear cache/history/form data on the main WebView and any popup. */
