@@ -153,6 +153,15 @@
       report: function (opts) { return call('holReport', opts || {}); }
     },
 
+    // Temporary Google Play setup window (sign-in + installs). Default 15 minutes, max 60.
+    // {open, deadline, remainingMs}. kiosk.on('play', fn) fires when it opens or locks again.
+    // /mobile should do its own parent-PIN check before open; the native side does not prompt.
+    play: {
+      open: function (opts) { return call('playOpen', opts || {}); },
+      close: method('playClose'),
+      status: method('playStatus')
+    },
+
     // Other installed apps, and launching the ones the device doc's policy allows
     apps: {
       list: method('appsList'),

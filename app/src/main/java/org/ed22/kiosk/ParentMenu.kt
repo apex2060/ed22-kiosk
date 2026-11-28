@@ -15,7 +15,8 @@ import androidx.appcompat.app.AlertDialog
 object ParentMenu {
     private const val PROMPT_TIMEOUT_MS = 30_000L
 
-    fun prompt(activity: MainActivity) {
+    /** The PIN prompt; on a correct PIN [onGranted] runs (the Parent menu by default). */
+    fun prompt(activity: MainActivity, onGranted: (MainActivity) -> Unit = ::showMenu) {
         when (parentPromptKind(PinStore.hasPin(activity), PinStore.lockoutRemainingMs(activity))) {
             ParentPinResult.Missing -> {
                 toast(activity, "No parent PIN is set.")
@@ -51,7 +52,7 @@ object ParentMenu {
                 when (pinPromptOutcome(typed, check)) {
                     PinPromptOutcome.Granted -> {
                         dialog.dismiss()
-                        showMenu(activity)
+                        onGranted(activity)
                     }
                     PinPromptOutcome.Empty -> input.error = "Enter the parent PIN"
                     PinPromptOutcome.Wrong -> {

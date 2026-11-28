@@ -59,6 +59,7 @@ object EscapeGuard {
      * and is not waiting on, so the kiosk should close it and come back to the front.
      * [waitingOnResult]: a file chooser or permission request the kiosk started is still open; whatever the
      * picker opens next (Photos, Drive) is left alone until it returns.
+     * [playSetupOpen]: the parent's Play setup window is open; Play and Google Play services are then left alone.
      */
     fun shouldReclaim(
         topPackage: String?,
@@ -66,9 +67,12 @@ object EscapeGuard {
         allowedApps: Collection<String>,
         waitingOnResult: Boolean,
         ownsScreen: Boolean,
+        playSetupOpen: Boolean = false,
     ): Boolean {
         if (!ownsScreen) return false
         if (topPackage.isNullOrEmpty() || topPackage == ownPackage) return false
+        // The parent PIN "Set up Google Play" window ([PlaySetupPlan]) lets exactly Play and its sign-in screens stay.
+        if (PlaySetupPlan.reclaimExempt(topPackage, playSetupOpen)) return false
         // Settings and Play services are closed even while a picker is open or if a parent allowed them.
         if (topPackage in ALWAYS_BLOCKED) return true
         if (waitingOnResult) return false

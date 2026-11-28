@@ -39,6 +39,25 @@ object Prefs {
         prefs(ctx).edit().putBoolean(KEY_MAINTENANCE, false).remove(KEY_PAUSE_KIND).remove(KEY_PAUSE_AT).commit()
     }
 
+    private const val KEY_PLAY_UNTIL = "playSetupUntil"
+    private const val KEY_PLAY_BOOT = "playSetupBoot"
+
+    /** The stored "Set up Google Play" window ([PlaySetupPlan]), or null. */
+    fun playSetup(ctx: Context): PlaySetupPlan.State? {
+        val p = prefs(ctx)
+        val until = p.getLong(KEY_PLAY_UNTIL, 0L)
+        return if (until > 0L) PlaySetupPlan.State(until, p.getInt(KEY_PLAY_BOOT, -1)) else null
+    }
+
+    /** Synchronously saved, so a process restart right after still sees it. */
+    fun startPlaySetup(ctx: Context, s: PlaySetupPlan.State) {
+        prefs(ctx).edit().putLong(KEY_PLAY_UNTIL, s.until).putInt(KEY_PLAY_BOOT, s.boot).commit()
+    }
+
+    fun endPlaySetup(ctx: Context) {
+        prefs(ctx).edit().remove(KEY_PLAY_UNTIL).remove(KEY_PLAY_BOOT).commit()
+    }
+
     /** The child using the tablet (null = parent mode), from kiosk.setActiveChild or the doc's activeStudentId. */
     fun activeStudentId(ctx: Context): String? = prefs(ctx).getString(KEY_STUDENT, null)
 

@@ -85,6 +85,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private val timeListener: (DeviceTime.State) -> Unit = { s -> emit("deviceTime", s.toJson()) }
     /** kiosk.on('dns', s): the web filter's status changed (s.paused / s.text for parent mode). */
     private val dnsListener: (JSONObject) -> Unit = { s -> emit("dns", s) }
+    private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
     private val timeWarnListener: (Int) -> Unit = { left -> emit("deviceTimeWarning", JSONObject().put("minutesLeft", left)) }
 
     private inner class Call(val id: Int, val proxy: JavaScriptReplyProxy) {
@@ -122,6 +123,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.appsListeners += appsListener
         DeviceSync.timeListeners += timeListener
         DnsFilter.listeners += dnsListener
+        PlaySetup.listeners += playListener
         DeviceSync.timeWarnListeners += timeWarnListener
     }
 
@@ -150,6 +152,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.appsListeners -= appsListener
         DeviceSync.timeListeners -= timeListener
         DnsFilter.listeners -= dnsListener
+        PlaySetup.listeners -= playListener
         DeviceSync.timeWarnListeners -= timeWarnListener
         sensors.clearAll()
         try {
@@ -292,6 +295,9 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
                 DeviceSync.launch(activity, args.optString("package"))
                 call.ok()
             }
+            "playOpen" -> call.ok(PlaySetup.open(activity, (args.opt("minutes") as? Number)?.toInt()))
+            "playClose" -> call.ok(PlaySetup.close(activity))
+            "playStatus" -> call.ok(PlaySetup.statusJson(activity))
             else -> call.fail("Unknown kiosk method: $method")
         }
     }

@@ -125,6 +125,33 @@ Allowed apps are listed and opened by the ed22 page itself (the /mobile header a
 
 Five wrong PINs in a row lock the prompt for 60 seconds.
 
+### Setting up Google Play
+
+Normally Play can't sign in: the lockdown forbids adding accounts and never lets Google Play services into
+lock task. There is no Parent menu item and no native prompt. `/mobile` or `/me` opens a short window
+through `kiosk.play` or `policy.command` (typically after the page's own parent PIN):
+
+- **API (on the tablet):** `kiosk.play.open({minutes})` (default 15, clamped to 1–60), `kiosk.play.close()`,
+  `kiosk.play.status()` which returns `{open, deadline, remainingMs}` (`deadline` / `remainingMs` are `null`
+  when closed). `kiosk.on('play', fn)` fires with that status when the window opens or locks again.
+- **Remote (`status.features` has `'playWindow'`):** `policy.command` `{id: '<epoch ms>', type: 'playWindow',
+  minutes?: n}` opens (default 15, max 60). `{type: 'playWindow', minutes: 0}` or `{type: 'playWindowClose'}`
+  closes. Same 2-minute / `locked` / once-per-id rules as `openApp`. The tablet acks with `status.remote`
+  `{id, ok, why, at}`. `status.play` is `{open, deadline, remainingMs}` (`deadline` / `remainingMs` are 0
+  when closed).
+- **While open:** only `no_modify_accounts` and `no_config_credentials` are cleared (every other restriction
+  stays), `com.google.android.gms`, `com.google.android.gsf` and `com.android.vending` are added to the
+  lock-task list, and the foreign-screen reclaim leaves exactly those three packages alone. Google Play
+  opens at once. Use an Ed22 family/kids Google account, not a personal one. A child's ordinary
+  `kiosk.apps.launch('com.android.vending')` is unchanged and does not open this window.
+- **It locks again** when the parent comes back to Little Explorer (Home, Back, or recents — there is no
+  on-screen countdown; Home is the Done button), when `kiosk.play.close()` or a close command runs, when
+  the deadline is reached (stored on the device, an alarm fires at it, and the watchdog checks once a
+  minute), when a Parent menu pause (Exit kiosk mode, Wi-Fi settings) starts, and on a reboot (the window
+  never survives a restart; the account restrictions are put back at boot). Closing is idempotent and the
+  stored window is cleared first, so a failure applying the policy still leaves it closed. Accounts already
+  added stay on the tablet.
+
 There is no Parent Menu item to turn on full-screen remote screenshots. On Android 11+, grant
 `WRITE_SECURE_SETTINGS` during install (Option B, step 5) if the house should see the whole screen
 on a personal device. In House of Learning mode the tablet does not upload screenshots at all.
@@ -242,6 +269,7 @@ kiosk.on('nfc', tag => ...);     // a tag was scanned (see NFC)
 kiosk.on('speech', e => ...);    // text-to-speech progress (see Speech)
 kiosk.on('policy', p => ...);    // the device doc's policy changed (see Device account and policy)
 kiosk.on('dns', s => ...);       // the web filter's status changed (same shape as kiosk.dns(), see Web filter)
+kiosk.on('play', s => ...);      // the Google Play setup window opened or locked again ({open, deadline, remainingMs})
 kiosk.off('battery', handler);
 ```
 
@@ -355,6 +383,9 @@ and pause while the screen is off.
 | `kiosk.apps.usageByChild()` | Same map as `status.appUsageByChild`, from the local session log |
 | `kiosk.apps.launch(package)` | Opens the app; rejects unless the policy allows it right now |
 | `kiosk.apps.usage()` | Time spent in apps opened through Little Explorer: `{"yyyy-MM-dd": {"<package>": {seconds, label, opens}}}` for the last 14 days (same as `status.appUsage`, see [Device account and policy](#device-account-and-policy)) |
+| `kiosk.play.open({minutes}?)` | Opens a temporary Google Play setup window and launches Play (default 15 minutes, clamped to 1–60). Resolves `{open, deadline, remainingMs}`. Rejects if Play is not installed or could not be started. The native side does not prompt for the parent PIN (see [Setting up Google Play](#setting-up-google-play)) |
+| `kiosk.play.close()` | Ends the window, restores the lockdown, and brings Little Explorer to the front if needed. Resolves the closed status |
+| `kiosk.play.status()` | `{open, deadline, remainingMs}` (`deadline` / `remainingMs` are `null` when closed) |
 
 | `kiosk.call(method, args)` | Low-level access to any of the above by name |
 
@@ -438,6 +469,7 @@ policy: {
   command: {id: 'c-123', type: 'reload' | 'goHome' | 'reboot'}
         // or {id: '<epoch ms>', type: 'openApp', package: 'com.android.vending'}
         // or {id: '<epoch ms>', type: 'openTool', studentId, toolId, title}   (opened by /mobile)
+        // or {id: '<epoch ms>', type: 'playWindow', minutes?: 15}             // 0 = close; or type: 'playWindowClose'
 }
 ```
 
@@ -468,6 +500,10 @@ policy: {
   **`openTool`** (`status.features` has `'openToolFront'`) is opened by the /mobile page itself (it gets the policy
   through `kiosk.on('policy')` and runs each id once). Natively, the kiosk is only brought to the front, above any
   Android app the child has open, with the same 2-minute and `locked` checks as `openApp`. Nothing else is done natively.
+  **`playWindow`** (`status.features` has `'playWindow'`) opens the Google Play setup window for `minutes` (default 15,
+  max 60) and launches Play, like `kiosk.play.open`. `{minutes: 0}` or **`playWindowClose`** closes it like
+  `kiosk.play.close`. Same 2-minute and `locked` checks as `openApp`. The result is written to `status.remote`
+  `{id, ok, why, at}`. See [Setting up Google Play](#setting-up-google-play).
 - In the page, `kiosk.on('policy', fn)` gets the new policy on each change (`until` as epoch ms),
   and `kiosk.getAuth()` includes the cached one.
 

@@ -300,6 +300,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         handlePause(null, resumeOnly = true).let { (e, had) -> if (e == ParentPause.Entry.END && had) KioskPolicy.apply(this) }
+        PlaySetup.onKioskInFront(this) // back from the parent's Google Play setup: lock again
         RingDevice.attach()
         AppUsage.end(this)
         if (!::webView.isInitialized) return
@@ -475,6 +476,7 @@ class MainActivity : AppCompatActivity() {
             allowedApps = runCatching { DeviceSync.allowedPackages(this) }.getOrDefault(emptySet()),
             waitingOnResult = fileCallback != null || permissionInFlight,
             ownsScreen = CrashGuard.shouldOwnScreen(this),
+            playSetupOpen = PlaySetup.isOpen(this),
         )
         if (reclaim) {
             KioskLog.add(this, "foreignScreen", "Closed ${top?.flattenToShortString()} that opened inside Little Explorer", important = true)

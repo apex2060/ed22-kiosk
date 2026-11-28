@@ -84,7 +84,10 @@ object KioskPolicy {
         }
         safely("keyguard") { dpm.setKeyguardDisabled(admin, true) }
         safely("status bar") { dpm.setStatusBarDisabled(admin, true) }
-        RESTRICTIONS.forEach { r -> safely(r) { dpm.addUserRestriction(admin, r) } }
+        // While a parent's "Set up Google Play" window is open ([PlaySetupPlan]) the account restrictions are cleared.
+        val (add, clear) = PlaySetupPlan.restrictions(RESTRICTIONS, PlaySetup.isOpen(ctx))
+        add.forEach { r -> safely(r) { dpm.addUserRestriction(admin, r) } }
+        clear.forEach { r -> safely(r) { dpm.clearUserRestriction(admin, r) } }
         safely("stay on while plugged in") {
             dpm.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, stayOnWhilePluggedInValue())
         }
@@ -118,7 +121,10 @@ object KioskPolicy {
         if (!isDeviceOwner(ctx)) return
         safely("lock task packages") {
             // Settings and Play services never get lock task, even if a parent allowed one (EscapeGuard.ALWAYS_BLOCKED).
-            val packages = (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + EscapeGuard.lockTaskSafe(allowed)).distinct()
+            val packages = PlaySetupPlan.lockTaskPackages(
+                (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + EscapeGuard.lockTaskSafe(allowed)).distinct(),
+                PlaySetup.isOpen(ctx), // only a parent's PIN-gated "Set up Google Play" window adds Play and Google services
+            )
             dpm(ctx).setLockTaskPackages(admin(ctx), packages.toTypedArray())
         }
     }
@@ -131,6 +137,7 @@ object KioskPolicy {
     /** Lets a parent out: stops lock task and undoes the lockdown until the kiosk is reopened or the device reboots. */
     fun release(activity: Activity, kind: ParentPause.Kind = ParentPause.Kind.EXIT) {
         Prefs.startPause(activity, kind)
+        Prefs.endPlaySetup(activity) // everything is cleared below; a Play setup window must not outlive the pause
         if (isLockTaskActive(activity)) safely("stop lock task") { activity.stopLockTask() }
         if (!isDeviceOwner(activity)) return
         val dpm = dpm(activity)

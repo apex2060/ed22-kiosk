@@ -173,5 +173,9 @@
         <receiver
             android:name=".DnsAlarmReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".PlaySetupAlarmReceiver"
+            android:exported="false" />
     </application>
 </manifest>
