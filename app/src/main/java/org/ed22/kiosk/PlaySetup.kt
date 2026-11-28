@@ -6,44 +6,80 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import android.os.UserManager
-import android.widget.Toast
+import android.provider.Settings
+import org.json.JSONObject
 
 /**
- * The "Set up Google Play" window (pure rules, JVM-tested; stored by [Prefs], applied by [PlaySetup]).
+ * The Google Play setup window (pure rules, JVM-tested; stored by [Prefs], applied by [PlaySetup]).
  *
  * Why: Play can't sign in on a locked-down tablet. [KioskPolicy.RESTRICTIONS] forbids adding accounts and the
  * Google account screens (com.google.android.gms / gsf) are never allowed in lock task ([EscapeGuard.ALWAYS_BLOCKED]).
- * Behind the parent PIN, a parent can open a short window in which only those things are relaxed:
+ * [kiosk.play.open] or `policy.command` `{type:'playWindow', minutes}` opens a short window in which only those
+ * things are relaxed:
  *  - [RELAXED] user restrictions are cleared (all other restrictions stay),
  *  - [PACKAGES] are added to the lock-task list and are not reclaimed by [EscapeGuard.shouldReclaim].
- * The window ends when the parent comes back to Little Explorer (Home, Back, recents), after [WINDOW_MS], or on a
- * reboot. Anything unexpected reads as closed: every rule here fails toward locked.
+ * There is no native menu or prompt: /mobile or /me decides when to open it (typically after the page's own parent
+ * PIN). The window ends when the parent comes back to Little Explorer (Home, Back, recents), after the deadline,
+ * on a Parent menu pause, or on a reboot. Anything unexpected reads as closed: every rule here fails toward locked.
  */
 object PlaySetupPlan {
+    const val VENDING = "com.android.vending"
+
     /** The packages Play sign-in and installs need; the only ones the window lets through lock task. */
-    val PACKAGES = listOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
+    val PACKAGES = listOf("com.google.android.gms", "com.google.android.gsf", VENDING)
 
     /** The only user restrictions the window clears. */
     val RELAXED = listOf(UserManager.DISALLOW_MODIFY_ACCOUNTS, UserManager.DISALLOW_CONFIG_CREDENTIALS)
 
-    const val WINDOW_MS = 15 * 60_000L
+    const val DEFAULT_MINUTES = 15
+    const val MAX_MINUTES = 60
+    const val WINDOW_MS = DEFAULT_MINUTES * 60_000L
 
     /** [until] wall-clock deadline; [boot] Settings.Global.BOOT_COUNT when it was opened (-1 = unknown). */
     data class State(val until: Long, val boot: Int)
 
-    /** Open now: not past its deadline, not dated further ahead than a window (clock set back), same boot. */
+    data class Status(val open: Boolean, val deadline: Long?, val remainingMs: Long?) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("open", open)
+            .put("deadline", deadline ?: JSONObject.NULL)
+            .put("remainingMs", remainingMs ?: JSONObject.NULL)
+    }
+
+    sealed class Command {
+        data class Open(val minutes: Int) : Command()
+        object Close : Command()
+    }
+
+    /** Open now: not past its deadline, not dated further ahead than [MAX_MINUTES], same boot. */
     fun open(s: State?, now: Long, boot: Int): Boolean {
         if (s == null) return false
         if (s.boot != boot) return false
-        return now < s.until && s.until - now <= WINDOW_MS
+        return now < s.until && s.until - now <= MAX_MINUTES * 60_000L
     }
 
     /** A stored window that is no longer open (expired, stale after a reboot, or clock-skewed): clear it and lock. */
     fun stale(s: State?, now: Long, boot: Int): Boolean = s != null && !open(s, now, boot)
 
-    fun deadline(now: Long): Long = now + WINDOW_MS
+    fun openMinutes(requested: Int?): Int = (requested ?: DEFAULT_MINUTES).coerceIn(1, MAX_MINUTES)
+
+    fun deadline(now: Long, minutes: Int = DEFAULT_MINUTES): Long = now + openMinutes(minutes) * 60_000L
+
+    fun status(s: State?, now: Long, boot: Int): Status {
+        if (!open(s, now, boot)) return Status(false, null, null)
+        val until = s!!.until
+        return Status(true, until, (until - now).coerceAtLeast(0L))
+    }
+
+    /**
+     * [playWindow] with [minutes] 0, or [playWindowClose], closes. [playWindow] otherwise opens (default 15, max 60).
+     * Other types are ignored.
+     */
+    fun command(type: String?, minutes: Int?): Command? = when (type) {
+        "playWindowClose" -> Command.Close
+        "playWindow" -> if (minutes == 0) Command.Close else Command.Open(openMinutes(minutes))
+        else -> null
+    }
 
     /** [all] restrictions to (add, clear): while open the [RELAXED] ones are cleared and the rest still added. */
     fun restrictions(all: List<String>, open: Boolean): Pair<List<String>, List<String>> =
@@ -58,7 +94,9 @@ object PlaySetupPlan {
 }
 
 object PlaySetup {
-    private const val VENDING = "com.android.vending"
+    val listeners = mutableSetOf<(JSONObject) -> Unit>()
+
+    data class Result(val ok: Boolean, val why: String)
 
     private fun boot(ctx: Context): Int =
         Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -66,29 +104,47 @@ object PlaySetup {
     fun isOpen(ctx: Context): Boolean =
         PlaySetupPlan.open(Prefs.playSetup(ctx), System.currentTimeMillis(), boot(ctx))
 
-    /** The parent PIN, then [open]. Used by the bridge (`kiosk.play.setup()`); the Parent menu item is already behind it. */
-    fun request(activity: MainActivity) = ParentMenu.prompt(activity) { open(it) }
+    fun status(ctx: Context): PlaySetupPlan.Status =
+        PlaySetupPlan.status(Prefs.playSetup(ctx), System.currentTimeMillis(), boot(ctx))
 
-    /** Opens the window (PIN already checked) and starts Google Play. A failure leaves the kiosk locked. */
-    fun open(activity: MainActivity) {
-        val intent = activity.packageManager.getLaunchIntentForPackage(VENDING)
-        if (intent == null) {
-            toast(activity, "Google Play isn't installed on this tablet.")
-            return
+    fun statusJson(ctx: Context): JSONObject = status(ctx).toJson()
+
+    /** Opens or extends the window and starts Google Play. Throws if Play cannot be started; the kiosk stays locked. */
+    fun open(ctx: Context, requestedMinutes: Int? = null): JSONObject {
+        val r = openOrError(ctx, requestedMinutes)
+        if (!r.ok) throw IllegalStateException(r.why)
+        return statusJson(ctx)
+    }
+
+    /** `policy.command` playWindow / playWindowClose. */
+    fun onCommand(ctx: Context, type: String?, minutes: Int?): Result = when (val op = PlaySetupPlan.command(type, minutes)) {
+        is PlaySetupPlan.Command.Open -> openOrError(ctx, op.minutes)
+        PlaySetupPlan.Command.Close -> {
+            close(ctx)
+            Result(true, "")
         }
-        if (KioskPolicy.isDeviceOwner(activity)) {
+        null -> Result(false, "unknown play command")
+    }
+
+    private fun openOrError(ctx: Context, requestedMinutes: Int?): Result {
+        val c = ctx.applicationContext
+        val minutes = PlaySetupPlan.openMinutes(requestedMinutes)
+        val intent = c.packageManager.getLaunchIntentForPackage(PlaySetupPlan.VENDING)
+            ?: return Result(false, "Google Play isn't installed on this tablet.")
+        if (KioskPolicy.isDeviceOwner(c)) {
             val now = System.currentTimeMillis()
-            Prefs.startPlaySetup(activity, PlaySetupPlan.State(PlaySetupPlan.deadline(now), boot(activity)))
-            KioskPolicy.apply(activity)
-            schedule(activity, PlaySetupPlan.deadline(now))
+            Prefs.startPlaySetup(c, PlaySetupPlan.State(PlaySetupPlan.deadline(now, minutes), boot(c)))
+            KioskPolicy.apply(c)
+            schedule(c, PlaySetupPlan.deadline(now, minutes))
         }
-        val started = runCatching { activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        val started = runCatching { c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
         if (!started) {
-            close(activity)
-            toast(activity, "Could not open Google Play.")
-            return
+            close(c, bringKioskBack = false)
+            return Result(false, "Could not open Google Play.")
         }
-        toast(activity, "Google Play setup is open for 15 minutes. Press Home when you are done.")
+        emit(c)
+        runCatching { DeviceSync.reportStatus(c) }
+        return Result(true, "")
     }
 
     /** Back in Little Explorer (any way): lock again. */
@@ -103,16 +159,24 @@ object PlaySetup {
 
     /**
      * Ends the window. Idempotent. The stored window is cleared first, so even if applying the policy fails the next
-     * [KioskPolicy.apply] (the kiosk starting, the watchdog) finds it closed and locks.
+     * [KioskPolicy.apply] (the kiosk starting, the watchdog) finds it closed and locks. Returns the closed status.
      */
-    fun close(ctx: Context, bringKioskBack: Boolean = true) {
+    fun close(ctx: Context, bringKioskBack: Boolean = true): JSONObject {
         val c = ctx.applicationContext
         Prefs.endPlaySetup(c)
         runCatching { cancel(c) }
-        if (!KioskPolicy.isDeviceOwner(c) || Prefs.isMaintenance(c)) return
-        runCatching { KioskPolicy.apply(c) }
-        // Dropping gms/gsf/vending from the lock-task list removes their tasks; make sure the kiosk is what is left.
-        if (bringKioskBack && !MainActivity.inForeground) runCatching { DeviceSync.returnToKiosk(c, "Google Play setup ended") }
+        if (KioskPolicy.isDeviceOwner(c) && !Prefs.isMaintenance(c)) {
+            runCatching { KioskPolicy.apply(c) }
+            if (bringKioskBack && !MainActivity.inForeground) runCatching { DeviceSync.returnToKiosk(c, "Google Play setup ended") }
+        }
+        emit(c)
+        runCatching { DeviceSync.reportStatus(c) }
+        return statusJson(c)
+    }
+
+    private fun emit(ctx: Context) {
+        val json = statusJson(ctx)
+        listeners.toList().forEach { runCatching { it(json) } }
     }
 
     private fun alarm(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
@@ -129,8 +193,6 @@ object PlaySetup {
     }
 
     private fun cancel(ctx: Context) = ctx.getSystemService(AlarmManager::class.java).cancel(alarm(ctx))
-
-    private fun toast(ctx: Context, text: String) = Toast.makeText(ctx.applicationContext, text, Toast.LENGTH_LONG).show()
 }
 
 /** Fires at the window's deadline (the watchdog also checks once a minute). */

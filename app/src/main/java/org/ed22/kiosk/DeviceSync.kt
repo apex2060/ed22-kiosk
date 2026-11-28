@@ -291,6 +291,11 @@ object DeviceSync {
             "reboot" -> if (!KioskPolicy.reboot(app)) Log.w(TAG, "reboot needs device owner")
             "openApp" -> runCatching { launch(app, cmd.optString("package")) }
                 .onFailure { e -> Log.w(TAG, "openApp ${cmd.optString("package")} failed: ${e.message}") }
+            "playWindow", "playWindowClose" -> onMain {
+                val minutes = (cmd.opt("minutes") as? Number)?.toInt()
+                val r = PlaySetup.onCommand(app, cmd.optString("type"), minutes)
+                reportRemote(cmd, r.ok, r.why)
+            }
             // The page already got this policy (applyPolicy ran first) and opens the tool itself, once per id.
             // Natively we only make sure Little Explorer is in front of any Android app the child has open.
             "openTool" -> if (RemoteCommands.bringToFront("openTool", MainActivity.inForeground) && !Prefs.isMaintenance(app)) {
@@ -814,6 +819,11 @@ object DeviceSync {
             "hol" to HolVisit.status(ctx),
             // Web filter (DnsPlan.status): mode / host / why / rev / ok / err / since / at.
             "dns" to DnsFilter.statusMap(ctx),
+            "play" to PlaySetup.status(ctx).let { s -> mapOf(
+                "open" to s.open,
+                "deadline" to (s.deadline ?: 0L),
+                "remainingMs" to (s.remainingMs ?: 0L),
+            ) },
         )
     }
 

@@ -87,7 +87,29 @@ class RemoteCommandsTest {
     @Test
     fun featuresIncludeOpenApp() {
         assertTrue("openApp" in RemoteCommands.FEATURES)
+        assertTrue("playWindow" in RemoteCommands.FEATURES)
         assertTrue(RemoteCommands.FEATURES.containsAll(listOf("rules", "ruleLimits", "strict", "localPolicy", "elsewhere", "appsUsageByChild", "appsEvent")))
+    }
+
+    private fun play(id: Any, minutes: Int? = 15, type: String = "playWindow") = JSONObject().put("id", id).put("type", type).apply {
+        if (minutes != null) put("minutes", minutes)
+    }
+
+    @Test
+    fun playWindowRunsOnceWhileFreshAndUnlocked() {
+        val d = RemoteCommands.decide(play(now.toString()), null, now + 1_000, false) { false }
+        assertTrue(d.run); assertTrue(d.handled)
+        val again = RemoteCommands.decide(play(now.toString()), now.toString(), now, false) { true }
+        assertFalse(again.run); assertFalse(again.handled)
+        val old = RemoteCommands.decide(play((now - 121_000).toString()), null, now, false) { true }
+        assertFalse(old.run); assertTrue(old.handled)
+        val locked = RemoteCommands.decide(play(now.toString()), null, now, true) { true }
+        assertFalse(locked.run); assertTrue(locked.handled)
+        assertFalse(RemoteCommands.decide(play("x"), null, now, false) { true }.run)
+        val close = RemoteCommands.decide(play(now.toString(), type = "playWindowClose"), null, now, false) { true }
+        assertTrue(close.run); assertTrue(close.handled)
+        val zero = RemoteCommands.decide(play(now.toString(), minutes = 0), null, now, false) { true }
+        assertTrue(zero.run)
     }
 
     /** "Allow for a while" (until / extraUntil) ends -> not allowed, the alarm time is that end, and enforce() goes back. */

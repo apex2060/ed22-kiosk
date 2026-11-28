@@ -29,6 +29,8 @@ object RemoteCommands {
         "hol",
         // Web filter through Private DNS: policy.dns applied, status.dns reported (DnsPlan / DnsFilter).
         DnsPlan.FEATURE,
+        // kiosk.play.open / policy.command playWindow: temporary Play sign-in window.
+        "playWindow",
     )
 
     /** Listed only while the accessibility service can capture the whole screen (Android 11+, enabled and connected). */
@@ -38,7 +40,7 @@ object RemoteCommands {
     fun features(fullScreen: Boolean): List<String> = FEATURES + listOfNotNull(FULL_SCREEN_FEATURE.takeIf { fullScreen })
 
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */
-    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "screenshot", "holLogout")
+    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "screenshot", "holLogout", "playWindow", "playWindowClose")
 
     /** Timed commands that also run while the device is locked (a lost device must ring; the parent may want to see the lock screen). */
     val RING_TYPES = setOf("ring", "ringStop", "screenshot", "holLogout")
@@ -63,7 +65,8 @@ object RemoteCommands {
         if (type in RING_TYPES) return Decision(true, true, "")
         if (locked) return Decision(false, true, "device is locked")
         // openTool: the page opens the tool (it dedupes by id); natively it only brings the kiosk to the front.
-        if (type == "openTool") return Decision(true, true, "")
+        // playWindow / playWindowClose: no package; dropped when locked or stale, same as openApp.
+        if (type == "openTool" || type == "playWindow" || type == "playWindowClose") return Decision(true, true, "")
         val pkg = cmd.optString("package")
         if (pkg.isBlank()) return Decision(false, true, "no package")
         if (!isAllowed(pkg)) return Decision(false, true, "$pkg is not allowed right now")

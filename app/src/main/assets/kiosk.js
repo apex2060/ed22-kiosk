@@ -153,18 +153,21 @@
       report: function (opts) { return call('holReport', opts || {}); }
     },
 
+    // Temporary Google Play setup window (sign-in + installs). Default 15 minutes, max 60.
+    // {open, deadline, remainingMs}. kiosk.on('play', fn) fires when it opens or locks again.
+    // /mobile should do its own parent-PIN check before open; the native side does not prompt.
+    play: {
+      open: function (opts) { return call('playOpen', opts || {}); },
+      close: method('playClose'),
+      status: method('playStatus')
+    },
+
     // Other installed apps, and launching the ones the device doc's policy allows
     apps: {
       list: method('appsList'),
       usage: method('appsUsage'),
       usageByChild: method('appsUsageByChild'),
       launch: function (pkg) { return call('appsLaunch', { package: String(pkg) }); }
-    },
-
-    // Parent-only: asks for the parent PIN on the tablet, then opens Google Play for 15 minutes with account sign-in allowed.
-    // Resolves when the PIN prompt is shown (not when it is answered). Locks again on Home / back to Little Explorer.
-    play: {
-      setup: method('playSetup')
     },
 
     // Device controls

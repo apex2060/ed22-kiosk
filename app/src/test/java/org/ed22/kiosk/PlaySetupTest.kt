@@ -3,6 +3,7 @@ package org.ed22.kiosk
 import android.os.UserManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -109,5 +110,45 @@ class PlaySetupTest {
         assertFalse(PlaySetupPlan.reclaimExempt(null, true))
         assertFalse(PlaySetupPlan.reclaimExempt("com.android.vending", false))
         assertTrue(PlaySetupPlan.reclaimExempt("com.android.vending", true))
+    }
+
+    @Test fun minutesDefaultAndClamp() {
+        assertEquals(15, PlaySetupPlan.DEFAULT_MINUTES)
+        assertEquals(60, PlaySetupPlan.MAX_MINUTES)
+        assertEquals(15, PlaySetupPlan.openMinutes(null))
+        assertEquals(1, PlaySetupPlan.openMinutes(0))
+        assertEquals(1, PlaySetupPlan.openMinutes(-5))
+        assertEquals(1, PlaySetupPlan.openMinutes(1))
+        assertEquals(45, PlaySetupPlan.openMinutes(45))
+        assertEquals(60, PlaySetupPlan.openMinutes(60))
+        assertEquals(60, PlaySetupPlan.openMinutes(90))
+    }
+
+    @Test fun aSixtyMinuteWindowStaysOpen() {
+        val s = PlaySetupPlan.State(PlaySetupPlan.deadline(now, 60), boot)
+        assertTrue(PlaySetupPlan.open(s, now + 59 * 60_000L, boot))
+        assertFalse(PlaySetupPlan.open(s, now + 60 * 60_000L, boot))
+        val st = PlaySetupPlan.status(s, now + 10 * 60_000L, boot)
+        assertTrue(st.open)
+        assertEquals(s.until, st.deadline)
+        assertEquals(50 * 60_000L, st.remainingMs)
+    }
+
+    @Test fun statusWhenClosed() {
+        val st = PlaySetupPlan.status(null, now, boot)
+        assertFalse(st.open)
+        assertNull(st.deadline)
+        assertNull(st.remainingMs)
+    }
+
+    @Test fun playWindowCommandOpensClosesAndIgnoresOtherTypes() {
+        assertEquals(PlaySetupPlan.Command.Open(15), PlaySetupPlan.command("playWindow", null))
+        assertEquals(PlaySetupPlan.Command.Open(30), PlaySetupPlan.command("playWindow", 30))
+        assertEquals(PlaySetupPlan.Command.Open(60), PlaySetupPlan.command("playWindow", 99))
+        assertEquals(PlaySetupPlan.Command.Close, PlaySetupPlan.command("playWindow", 0))
+        assertEquals(PlaySetupPlan.Command.Close, PlaySetupPlan.command("playWindowClose", 15))
+        assertEquals(PlaySetupPlan.Command.Close, PlaySetupPlan.command("playWindowClose", null))
+        assertEquals(null, PlaySetupPlan.command("openApp", 15))
+        assertEquals(null, PlaySetupPlan.command("reload", null))
     }
 }

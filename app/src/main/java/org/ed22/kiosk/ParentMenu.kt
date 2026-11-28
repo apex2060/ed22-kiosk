@@ -91,7 +91,6 @@ object ParentMenu {
             HolDevice.needsPairing(activity).takeIf { it }?.let {
                 "Register this tablet" to { promptPair(activity) }
             },
-            "Set up Google Play (15 min)" to { PlaySetup.open(activity) },
             "Wi-Fi" to { LockWifiDialog.showParentControls(activity) },
             "Open Wi-Fi settings" to { exit(activity, Intent(Settings.ACTION_WIFI_SETTINGS), ParentPause.Kind.SETTINGS) },
             "Reload start page" to { activity.goHome() },
