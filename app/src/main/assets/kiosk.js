@@ -153,6 +153,17 @@
       report: function (opts) { return call('holReport', opts || {}); }
     },
 
+    // Full-screen screenshot setup (Android 11+). start() opens /mobile?setup=screenshots behind the page PIN.
+    // status() / tryGrant() / events: {id, at, phase, ok, why, full}. kiosk.on('screenshotSetup', fn) on phase changes.
+    setupScreenshots: {
+      start: method('setupScreenshotsStart'),
+      status: method('setupScreenshotsStatus'),
+      tryGrant: method('setupScreenshotsTryGrant'),
+      openAccessibility: method('setupScreenshotsOpenAccessibility'),
+      openAppInfo: method('setupScreenshotsOpenAppInfo'),
+      cancel: method('setupScreenshotsCancel')
+    },
+
     // Temporary Google Play setup window (sign-in + installs). Default 15 minutes, max 60.
     // {open, deadline, remainingMs}. kiosk.on('play', fn) fires when it opens or locks again.
     // /mobile should do its own parent-PIN check before open; the native side does not prompt.

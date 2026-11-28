@@ -152,9 +152,18 @@ through `kiosk.play` or `policy.command` (typically after the page's own parent 
   stored window is cleared first, so a failure applying the policy still leaves it closed. Accounts already
   added stay on the tablet.
 
-There is no Parent Menu item to turn on full-screen remote screenshots. On Android 11+, grant
-`WRITE_SECURE_SETTINGS` during install (Option B, step 5) if the house should see the whole screen
-on a personal device. In House of Learning mode the tablet does not upload screenshots at all.
+There is no Parent Menu item to turn on full-screen remote screenshots. On Android 11+ the parent
+starts a setup flow from the device manager (`policy.command` `setupScreenshots`) or the page
+(`kiosk.setupScreenshots.start()`). That wakes the tablet, opens
+`https://us.ed22.org/mobile?headless=true&setup=screenshots`, and waits behind the page's parent-PIN
+keypad (5 minutes, then back to the kiosk home). After the PIN, `tryGrant()` tries a device-owner
+`WRITE_SECURE_SETTINGS` grant and a silent enable; if full screen is still off, the page can open
+App info and Accessibility under the usual 15-minute Settings pause. `status.features` lists
+`setupScreenshots` on Android 11+ (`screenshotFull` is still listed only while the service is
+connected). Granting `WRITE_SECURE_SETTINGS` during install (Option B, step 5) still helps
+`tryGrant()` turn the service on without Settings. In House of Learning mode the tablet does not
+upload screenshots at all.
+
 
 ## House of Learning
 
@@ -270,6 +279,7 @@ kiosk.on('speech', e => ...);    // text-to-speech progress (see Speech)
 kiosk.on('policy', p => ...);    // the device doc's policy changed (see Device account and policy)
 kiosk.on('dns', s => ...);       // the web filter's status changed (same shape as kiosk.dns(), see Web filter)
 kiosk.on('play', s => ...);      // the Google Play setup window opened or locked again ({open, deadline, remainingMs})
+kiosk.on('screenshotSetup', s => ...); // full-screen setup phase changed (same shape as kiosk.setupScreenshots.status())
 kiosk.off('battery', handler);
 ```
 
@@ -386,6 +396,12 @@ and pause while the screen is off.
 | `kiosk.play.open({minutes}?)` | Opens a temporary Google Play setup window and launches Play (default 15 minutes, clamped to 1–60). Resolves `{open, deadline, remainingMs}`. Rejects if Play is not installed or could not be started. The native side does not prompt for the parent PIN (see [Setting up Google Play](#setting-up-google-play)) |
 | `kiosk.play.close()` | Ends the window, restores the lockdown, and brings Little Explorer to the front if needed. Resolves the closed status |
 | `kiosk.play.status()` | `{open, deadline, remainingMs}` (`deadline` / `remainingMs` are `null` when closed) |
+| `kiosk.setupScreenshots.start()` | Starts the full-screen setup flow (same as `policy.command` `setupScreenshots`): wakes the tablet, opens `/mobile?headless=true&setup=screenshots`, writes `phase:'pin'`. Resolves `{id, at, phase, ok, why, full}`. `phase:'failed'` if no parent PIN is set. Android 11+ (`status.features` has `'setupScreenshots'`) |
+| `kiosk.setupScreenshots.status()` | `{id, at, phase, ok, why, full}` of the current flow (`phase` is `''` if none has been started). `full` follows `ShotService` |
+| `kiosk.setupScreenshots.tryGrant()` | Post-PIN grant/enable. Writes `phase:'steps'` if full screen is not on, or `phase:'on'` if it is. The page treats this call as "the PIN was entered". Same return shape |
+| `kiosk.setupScreenshots.openAccessibility()` | Settings pause, then Accessibility (details for Little Explorer's service when the API exists). Writes `phase:'settings'` |
+| `kiosk.setupScreenshots.openAppInfo()` | Settings pause, then this app's App info (for "Allow restricted settings" on Android 13+). Writes `phase:'settings'` |
+| `kiosk.setupScreenshots.cancel()` | After PIN: `phase:'cancel'`, go to the kiosk home. On the PIN gate this is a no-op (a child cannot dismiss it) |
 
 | `kiosk.call(method, args)` | Low-level access to any of the above by name |
 
@@ -470,6 +486,7 @@ policy: {
         // or {id: '<epoch ms>', type: 'openApp', package: 'com.android.vending'}
         // or {id: '<epoch ms>', type: 'openTool', studentId, toolId, title}   (opened by /mobile)
         // or {id: '<epoch ms>', type: 'playWindow', minutes?: 15}             // 0 = close; or type: 'playWindowClose'
+        // or {id: '<epoch ms>', type: 'setupScreenshots'}                     // Android 11+; also runs while locked
 }
 ```
 
@@ -504,6 +521,12 @@ policy: {
   max 60) and launches Play, like `kiosk.play.open`. `{minutes: 0}` or **`playWindowClose`** closes it like
   `kiosk.play.close`. Same 2-minute and `locked` checks as `openApp`. The result is written to `status.remote`
   `{id, ok, why, at}`. See [Setting up Google Play](#setting-up-google-play).
+  **`setupScreenshots`** (`status.features` has `'setupScreenshots'`, Android 11+ only) starts the full-screen
+  setup flow like `kiosk.setupScreenshots.start()`. Same 2-minute freshness as `openApp`, and it runs while
+  `locked` (like `screenshot`). `status.remote` `{id, ok:true}` means the flow started (the parent still has
+  to finish on the tablet). `ok:false` with `why` if no parent PIN is set. Progress is `status.screenshotSetup`
+  `{id, at, phase, ok, why, full}` (kept until the next start). Phases: `pin`, `steps`, `settings`, `on`,
+  `timeout`, `cancel`, `failed`.
 - In the page, `kiosk.on('policy', fn)` gets the new policy on each change (`until` as epoch ms),
   and `kiosk.getAuth()` includes the cached one.
 

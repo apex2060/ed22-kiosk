@@ -36,14 +36,21 @@ object RemoteCommands {
     /** Listed only while the accessibility service can capture the whole screen (Android 11+, enabled and connected). */
     const val FULL_SCREEN_FEATURE = "screenshotFull"
 
-    /** `status.features` at report time. */
-    fun features(fullScreen: Boolean): List<String> = FEATURES + listOfNotNull(FULL_SCREEN_FEATURE.takeIf { fullScreen })
+    /** Listed on Android 11+ so /me and /mobile know setupScreenshots exists (independent of ShotService). */
+    const val SETUP_SCREENSHOTS_FEATURE = ScreenshotSetupPlan.FEATURE
+
+    /** `status.features` at report time. [sdk] is Build.VERSION.SDK_INT on the device. */
+    fun features(fullScreen: Boolean, sdk: Int = android.os.Build.VERSION.SDK_INT): List<String> =
+        FEATURES + listOfNotNull(
+            FULL_SCREEN_FEATURE.takeIf { fullScreen },
+            SETUP_SCREENSHOTS_FEATURE.takeIf { sdk >= ScreenshotPlan.FULL_SCREEN_SDK },
+        )
 
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */
-    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "screenshot", "holLogout", "playWindow", "playWindowClose")
+    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "screenshot", "holLogout", "playWindow", "playWindowClose", "setupScreenshots")
 
     /** Timed commands that also run while the device is locked (a lost device must ring; the parent may want to see the lock screen). */
-    val RING_TYPES = setOf("ring", "ringStop", "screenshot", "holLogout")
+    val RING_TYPES = setOf("ring", "ringStop", "screenshot", "holLogout", "setupScreenshots")
 
     /** [run] = do it; [handled] = remember the id so it never runs again; [reason] for the log when not run. */
     data class Decision(val run: Boolean, val handled: Boolean, val reason: String)

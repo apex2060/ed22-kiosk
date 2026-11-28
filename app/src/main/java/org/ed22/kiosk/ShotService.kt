@@ -116,8 +116,9 @@ class ShotService : AccessibilityService() {
         KioskLog.add(this, "screenshot", "Full-screen screenshots on (Accessibility)")
         main.post { runCatching { DeviceSync.reportStatus(applicationContext) } }
         val p = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        main.post { runCatching { ScreenshotSetup.onShotReady(applicationContext) } }
         if (p.getBoolean(KEY_RETURN, false)) {
-            // The parent turned it on from the parent menu: back to the kiosk (onCreate ends the pause and relocks).
+            // The parent turned it on from Settings: back to the kiosk (onCreate ends the pause and relocks).
             p.edit().putBoolean(KEY_RETURN, false).apply()
             main.postDelayed({ DeviceSync.openKiosk(applicationContext) }, 800)
         }

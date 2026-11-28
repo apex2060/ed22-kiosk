@@ -313,6 +313,10 @@ object DeviceSync {
             }
             // Remote screenshot (also while locked). Skipped entirely in House of Learning mode (name + current item only).
             "screenshot" -> onMain { screenshot(cmd) }
+            "setupScreenshots" -> onMain {
+                val r = ScreenshotSetup.onCommand(app, RemoteCommands.id(cmd))
+                reportRemote(cmd, r.ok, r.why)
+            }
             // End the visiting family's session; keep the hol-device identity and hol.on.
             "holLogout" -> HolVisit.end(app, "house")
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
@@ -824,7 +828,9 @@ object DeviceSync {
                 "deadline" to (s.deadline ?: 0L),
                 "remainingMs" to (s.remainingMs ?: 0L),
             ) },
-        )
+        ) + (Prefs.screenshotSetup(ctx)?.let {
+            mapOf("screenshotSetup" to ScreenshotSetup.status(ctx).toMap())
+        } ?: emptyMap())
     }
 
     private fun appsHash(apps: List<LauncherApp>): String {

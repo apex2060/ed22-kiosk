@@ -184,6 +184,7 @@ object KioskWatchdog {
     fun check(ctx: Context) {
         val app = ctx.applicationContext
         runCatching { PlaySetup.enforce(app) } // ends a "Set up Google Play" window that ran out
+        runCatching { ScreenshotSetup.enforce(app) }
         val w = Recovery.Watch(
             maintenance = Prefs.isMaintenance(app),
             deviceOwner = KioskPolicy.isDeviceOwner(app),
