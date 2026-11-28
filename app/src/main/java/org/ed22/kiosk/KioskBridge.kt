@@ -292,6 +292,11 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
                 DeviceSync.launch(activity, args.optString("package"))
                 call.ok()
             }
+            "playSetup" -> {
+                // Asks for the parent PIN on the tablet; only a correct PIN opens the Google Play setup window.
+                PlaySetup.request(activity)
+                call.ok()
+            }
             else -> call.fail("Unknown kiosk method: $method")
         }
     }

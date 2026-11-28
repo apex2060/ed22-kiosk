@@ -113,6 +113,7 @@ Taps still reach the page, so the gesture never blocks the site. Enter the paren
 | House of Learning: end visit now | Shown only during a visit. Ends the visiting family's session and returns to Quick Connect. Keeps the tablet's house registration. |
 | House of Learning device: On / Off | A flag stored on this tablet (it survives ending a visit and Account › Sign out). On signs out any personal account and makes this a House of Learning device. Off leaves the house list until you register it again. |
 | Register this tablet | Shown when House of Learning is on but the tablet is not yet registered to a house. Enter the 8-character code from the house Devices tab. The parent PIN is checked only on the tablet and is never sent. |
+| Set up Google Play (15 min) | Opens Google Play with account sign-in allowed, so a parent can add the tablet's Google account and install apps. See [Setting up Google Play](#setting-up-google-play). |
 | Wi-Fi | Joins or turns Wi-Fi on from inside the kiosk. Shown only after the parent PIN. |
 | Open Wi-Fi settings | Exits kiosk mode and opens Wi-Fi settings. |
 | Reload start page | Goes back to https://us.ed22.org/mobile?headless=true. |
@@ -124,6 +125,28 @@ Taps still reach the page, so the gesture never blocks the site. Enter the paren
 Allowed apps are listed and opened by the ed22 page itself (the /mobile header apps icon) through `kiosk.apps.list()` / `kiosk.apps.launch()`.
 
 Five wrong PINs in a row lock the prompt for 60 seconds.
+
+### Setting up Google Play
+
+Normally Play can't sign in: the lockdown forbids adding accounts and never lets Google Play services into
+lock task. A parent opens a short **Set up Google Play** window behind the parent PIN:
+
+- **Entry:** Parent menu › *Set up Google Play (15 min)*, or the page calls `kiosk.play.setup()`, which shows the
+  PIN prompt on the tablet (nothing opens without the correct PIN; five wrong PINs lock the prompt as usual).
+  `/mobile`'s "Install more" can call it. Opening Play for an already signed-in tablet still works as before
+  through `kiosk.apps.launch('com.android.vending')`, with no window.
+- **While open (max 15 minutes):** only `no_modify_accounts` and `no_config_credentials` are cleared (every other
+  restriction stays), `com.google.android.gms`, `com.google.android.gsf` and `com.android.vending` are added to
+  the lock-task list, and the foreign-screen reclaim leaves exactly those three packages alone. Google Play opens
+  at once. Use an Ed22 family/kids Google account, not a personal one.
+- **Done:** press **Home** (or Back out to Little Explorer, or open it from recents). Coming back to Little
+  Explorer in any way locks again at once. There is no on-screen countdown or button: Play is full screen
+  and the status bar is disabled, so Home is the Done button.
+- **It also locks again** when the 15 minutes run out (the deadline is stored on the device, an alarm fires at
+  it and the watchdog checks once a minute, so it survives the app being killed), when a Parent menu pause
+  (Exit kiosk mode, Wi-Fi settings) starts, and on a reboot (the window never survives a restart; the account
+  restrictions are put back at boot). Closing is idempotent and the stored window is cleared first, so a
+  failure applying the policy still leaves it closed. Accounts already added stay on the tablet.
 
 There is no Parent Menu item to turn on full-screen remote screenshots. On Android 11+, grant
 `WRITE_SECURE_SETTINGS` during install (Option B, step 5) if the house should see the whole screen
@@ -354,6 +377,7 @@ and pause while the screen is off.
 | `kiosk.policy.get()` | `{policy, rev, source: 'doc' \| 'local'}`: the policy in force (`rev` 0 = none) |
 | `kiosk.apps.usageByChild()` | Same map as `status.appUsageByChild`, from the local session log |
 | `kiosk.apps.launch(package)` | Opens the app; rejects unless the policy allows it right now |
+| `kiosk.play.setup()` | Asks for the parent PIN on the tablet, then opens Google Play with sign-in allowed for 15 minutes (see [Setting up Google Play](#setting-up-google-play)). Resolves when the prompt is shown, not when it is answered |
 | `kiosk.apps.usage()` | Time spent in apps opened through Little Explorer: `{"yyyy-MM-dd": {"<package>": {seconds, label, opens}}}` for the last 14 days (same as `status.appUsage`, see [Device account and policy](#device-account-and-policy)) |
 
 | `kiosk.call(method, args)` | Low-level access to any of the above by name |

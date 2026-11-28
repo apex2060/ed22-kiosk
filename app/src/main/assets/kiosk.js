@@ -161,6 +161,12 @@
       launch: function (pkg) { return call('appsLaunch', { package: String(pkg) }); }
     },
 
+    // Parent-only: asks for the parent PIN on the tablet, then opens Google Play for 15 minutes with account sign-in allowed.
+    // Resolves when the PIN prompt is shown (not when it is answered). Locks again on Home / back to Little Explorer.
+    play: {
+      setup: method('playSetup')
+    },
+
     // Device controls
     vibrate: function (msOrPattern) {
       return call('vibrate', Array.isArray(msOrPattern) ? { pattern: msOrPattern } : { ms: msOrPattern || 200 });
