@@ -90,6 +90,12 @@ object ScreenshotSetupPlan {
         else s.copy(phase = Phase.STEPS, ok = false, why = "", pinAt = pinAt)
     }
 
+    /**
+     * The page that called tryGrant is already on [SETUP_URL]. Reloading it would restart at the PIN keypad.
+     * Home during steps still re-asks the PIN: onKioskInFront loads this URL only when it is not already showing.
+     */
+    fun loadSetupUrlAfterTryGrant(next: State): Boolean = false
+
     fun afterOpenSettings(s: State, now: Long): State {
         if (s.phase in TERMINAL) return s
         val pinAt = s.pinAt ?: now

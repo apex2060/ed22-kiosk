@@ -85,8 +85,9 @@ object ScreenshotSetup {
         val next = ScreenshotSetupPlan.afterTryGrant(s, System.currentTimeMillis(), ShotService.ready)
         save(c, next)
         schedule(c, next)
-        // The page shows success from this return (or the screenshotSetup event) and calls kiosk.goHome().
-        if (next.phase != ScreenshotSetupPlan.Phase.ON) {
+        // The page that called this is already the setup page: it shows the steps (or success) from this return and the
+        // screenshotSetup event. Do not loadUrl it again: a reload restarts the page at the PIN keypad.
+        if (ScreenshotSetupPlan.loadSetupUrlAfterTryGrant(next)) {
             pendingPage = true
             openPage(c)
         }

@@ -94,6 +94,8 @@ class ScreenshotSetupTest {
         assertFalse(steps.ok)
         assertEquals("", steps.why)
         assertEquals(now + 1_000, steps.pinAt)
+        // Reloading SETUP_URL here would restart the page at the PIN keypad (build 176 bug on Rachel's Tablet).
+        assertFalse(ScreenshotSetupPlan.loadSetupUrlAfterTryGrant(steps))
         val st = ScreenshotSetupPlan.status(steps, full = false)
         assertEquals("steps", st.phase)
         assertFalse(st.full)
@@ -104,6 +106,7 @@ class ScreenshotSetupTest {
         assertEquals(ScreenshotSetupPlan.Phase.ON, on.phase)
         assertTrue(on.ok)
         assertEquals("", on.why)
+        assertFalse(ScreenshotSetupPlan.loadSetupUrlAfterTryGrant(on))
         assertTrue(ScreenshotSetupPlan.status(on, full = true).full)
         assertEquals("on", ScreenshotSetupPlan.status(on, full = true).phase)
 
