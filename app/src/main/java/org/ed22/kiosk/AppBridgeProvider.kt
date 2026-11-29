@@ -101,7 +101,7 @@ class AppBridgeProvider : ContentProvider() {
     private fun putMessages(db: FirebaseFirestore, day: AppBridgePlan.Day, uid: String): Bundle = try {
         val batch = db.batch()
         for (m in day.messages)
-            batch.set(db.document(m.path), AppBridgePlan.messageFields(m, uid, Timestamp(Date(m.atMs)), FieldValue.serverTimestamp()))
+            batch.set(db.document(m.path), AppBridgePlan.messageFields(day.tool, m, uid, FieldValue.serverTimestamp()) { Timestamp(Date(it)) })
         Tasks.await(batch.commit(), 15, TimeUnit.SECONDS)
         answer(AppBridgePlan.OK, "")
     } catch (e: Exception) {

@@ -136,8 +136,8 @@ class AppBridgePlanTest {
         assertEquals("resent", d.messages[0].fields["text"])
         assertNull(d.messages[1].fields["extra"])
         assertEquals("+15551234567", (d.messages[0].fields["contact"] as Map<*, *>)["number"])
-        val f = AppBridgePlan.messageFields(d.messages[0], "1Ryan", "TS", "NOW")
-        assertEquals("TS", f["at"]); assertEquals("1Ryan", f["by"]); assertEquals("NOW", f["updatedOn"])
+        val f = AppBridgePlan.messageFields(text, d.messages[0], "1Ryan", "NOW") { "TS$it" }
+        assertEquals("TS${d.messages[0].atMs}", f["at"]); assertEquals("1Ryan", f["by"]); assertEquals("NOW", f["updatedOn"])
         assertEquals(java.time.Instant.parse("2026-11-29T17:00:00Z").toEpochMilli(), d.messages[0].atMs)
         // no messages: nothing to write
         assertTrue(check()!!.first!!.messages.isEmpty())
@@ -157,6 +157,25 @@ class AppBridgePlanTest {
         val noPath = text.copy(messagesPath = null)
         assertEquals(AppBridgePlan.WHY_BAD_DOC, AppBridgePlan.checkDay(noPath, "k1", "2026-11-29", wire(messages = JSONArray().put(msg(1))), "1Ryan", "k1", emptySet(), today).second)
         assertEquals(Web22Plan.DENIED, Web22Plan.resultFor(AppBridgePlan.WHY_TOO_LARGE))
+    }
+
+    @Test fun messageDocsExpire45DaysAfterTheirAt() {
+        assertEquals(45L, AppBridgePlan.TOOLS.single { it.pkg == "org.ed22.text22" }.messageTtlDays)
+        val m = JSONArray().put(msg(1).put("at", "2026-11-29T17:00:00Z").put("expireAt", "2099-01-01T00:00:00Z"))
+            .put(msg(2).put("at", "2026-11-01T23:59:59.500Z"))
+        val d = AppBridgePlan.checkDay(text, "k1", "2026-11-29", wire(messages = m), "1Ryan", "k1", emptySet(), today).first!!
+        val ts = { ms: Long -> java.time.Instant.ofEpochMilli(ms) }
+        val f1 = AppBridgePlan.messageFields(text, d.messages[0], "1Ryan", "NOW", ts)
+        assertEquals(java.time.Instant.parse("2027-01-13T17:00:00Z"), f1["expireAt"])        // at + 45 days, not the app's value
+        assertEquals(java.time.Instant.parse("2026-11-29T17:00:00Z"), f1["at"])
+        val f2 = AppBridgePlan.messageFields(text, d.messages[1], "1Ryan", "NOW", ts)
+        assertEquals(java.time.Instant.parse("2026-12-16T23:59:59.500Z"), f2["expireAt"])    // exact to the millisecond
+        // a tool without a TTL writes no expireAt (and drops an app-sent one)
+        val f3 = AppBridgePlan.messageFields(text.copy(messageTtlDays = null), d.messages[0], "1Ryan", "NOW", ts)
+        assertTrue(!f3.containsKey("expireAt"))
+        // day rows never get expireAt
+        val w = AppBridgePlan.mergeFields(d, "1Ryan", null, "AT", "NOW", "UPD")!!
+        assertTrue(!JSONObject(w.filterKeys { it != "at" && it != "updatedOn" }).toString().contains("expireAt"))
     }
 
     @Test fun docCapIsCheckedOnTheMergedDoc() {

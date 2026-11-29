@@ -64,6 +64,8 @@ object AppBridgePlan {
         val messagesPath: String? = null,
         /** The only keys of a message doc kept (others are dropped). */
         val messageKeys: Set<String> = emptySet(),
+        /** Days after a message's `at` when its doc expires (`expireAt`, for a Firestore TTL policy); null = never. */
+        val messageTtlDays: Long? = null,
     ) {
         val toolId get() = "app:$pkg"
     }
@@ -81,6 +83,7 @@ object AppBridgePlan {
             messagesPath = "private/22text/messages",
             messageKeys = setOf("v", "studentId", "date", "at", "installId", "logSeq", "dir", "contact", "others", "text",
                 "textTruncated", "codesRedacted", "status", "emergency", "attachments"),
+            messageTtlDays = 45, // Ryan: "expire in 45 days"
         ),
     )
 
@@ -293,7 +296,17 @@ object AppBridgePlan {
         return out
     }
 
-    /** One message doc as written (full replace): the app's fields with at = [at] (a Timestamp), by = [uid], updatedOn. */
-    fun messageFields(m: Message, uid: String, at: Any?, updatedOn: Any?): Map<String, Any?> =
-        LinkedHashMap(m.fields).apply { put("at", at); put("by", uid); put("updatedOn", updatedOn) }
+    /** When [m]'s doc expires, in epoch ms: its `at` + the tool's [Tool.messageTtlDays], or null (never). */
+    fun expireAtMs(tool: Tool, m: Message): Long? = tool.messageTtlDays?.let { m.atMs + it * 86_400_000L }
+
+    /**
+     * One message doc as written (full replace): the app's fields (an app-sent expireAt is dropped with the other unknown
+     * keys) with at = [toTs] of its time, by = [uid], updatedOn, and expireAt = [toTs] of [expireAtMs] when the tool sets a TTL.
+     * Only message docs get expireAt; day rows never do.
+     */
+    fun messageFields(tool: Tool, m: Message, uid: String, updatedOn: Any?, toTs: (Long) -> Any?): Map<String, Any?> =
+        LinkedHashMap(m.fields).apply {
+            put("at", toTs(m.atMs)); put("by", uid); put("updatedOn", updatedOn)
+            expireAtMs(tool, m)?.let { put("expireAt", toTs(it)) }
+        }
 }

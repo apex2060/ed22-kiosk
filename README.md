@@ -186,7 +186,8 @@ upload screenshots at all.
   `[{msgId, at, kind: text|picture, why, ref}]` (max 200, newest first): no names, numbers or text reach the team.
 - **Step 2, the details (createdBy parent only):** for a tool with `messagesPath` (22 Text: `private/22text/messages`), one
   batch `set` (full replace) of each `students/{studentId}/private/22text/messages/{installId}_{logSeq}` (at most 400 per call;
-  each must be this student, day and install; `at` becomes a Timestamp; `by` and `updatedOn` added). A refused batch
+  each must be this student, day and install; `at` becomes a Timestamp; `by`, `updatedOn` and `expireAt` = `at` + 45 days
+  (Timestamp, for the Firestore TTL policy; day rows never get it) added). A refused batch
   (`permission_denied`) answers `denied` `not_creator`: the day row is already written. This is every batch until the
   `students/{sid}/private` createdBy-only rule is deployed; 22 Text holds those messages and retries once a day.
 - **Sizes (UTF-8 bytes):** a wire over 700,000 bytes or over 400 messages is `denied` `too_large`. The merged day row is capped
