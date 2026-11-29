@@ -25,7 +25,9 @@ import java.util.concurrent.TimeoutException
  *  - `status`  -> {signedIn, studentId}  the child using the device ("" = parent mode / nobody)
  *  - `putDay`  {studentId, date, doc} -> {result: ok|denied|error, reason}
  *              merges installs.{installId} into students/{studentId}/team/portfolio/activity/{docPrefix}:{date}
- *              in one transaction ([AppBridgePlan.mergeFields])
+ *              in one transaction ([AppBridgePlan.mergeFields]); then, for an app with per-item details (22 Text),
+ *              one batch setting each students/{studentId}/{messagesPath}/{msgId} (full replace). The day row goes
+ *              first so counts and flags reach the team even when the details are refused (denied not_creator).
  * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert.
  * Same answers and failure handling as the 22 Web bridge ([Web22Provider]); no logging beyond what the kiosk already reports.
  */
@@ -76,13 +78,15 @@ class AppBridgeProvider : ContentProvider() {
             val fits = Tasks.await(db.runTransaction { tx ->
                 val snap = tx.get(ref)
                 val doc = if (snap.exists()) snap.data.orEmpty() else null
-                // Doc cap (800 KB, UTF-8) checked on the merged doc inside the transaction: oldest messages of this install go first.
+                // Doc cap (800 KB, UTF-8) checked on the merged doc inside the transaction.
                 val fields = AppBridgePlan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(),
                     latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }) ?: return@runTransaction false
                 tx.set(ref, fields, SetOptions.merge())
                 true
             }, 15, TimeUnit.SECONDS)
-            if (fits == true) answer(AppBridgePlan.OK, "") else answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
+            if (fits != true) return answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
+            if (day.messages.isEmpty()) return answer(AppBridgePlan.OK, "")
+            putMessages(db, day, uid)
         } catch (e: Exception) {
             // Offline / timeout / failure: nothing is written outside the transaction; the app keeps the day queued and retries.
             // permission_denied (device's parent not on this child's team) and an oversized doc are final: denied, never retried.
@@ -90,6 +94,22 @@ class AppBridgeProvider : ContentProvider() {
             if (fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) answer(AppBridgePlan.DENIED, "permission_denied")
             else if (fe?.code == FirebaseFirestoreException.Code.INVALID_ARGUMENT) answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
             else answer(AppBridgePlan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
+        }
+    }
+
+    /** Step 2: the details, createdBy parent only (rules). permission_denied = denied not_creator; offline/timeout = error, retried. */
+    private fun putMessages(db: FirebaseFirestore, day: AppBridgePlan.Day, uid: String): Bundle = try {
+        val batch = db.batch()
+        for (m in day.messages)
+            batch.set(db.document(m.path), AppBridgePlan.messageFields(m, uid, Timestamp(Date(m.atMs)), FieldValue.serverTimestamp()))
+        Tasks.await(batch.commit(), 15, TimeUnit.SECONDS)
+        answer(AppBridgePlan.OK, "")
+    } catch (e: Exception) {
+        val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
+        when {
+            fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_NOT_CREATOR)
+            fe?.code == FirebaseFirestoreException.Code.INVALID_ARGUMENT -> answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
+            else -> answer(AppBridgePlan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
         }
     }
 

@@ -15,6 +15,15 @@ import java.time.LocalDate
  * whole doc, set with merge); base fields when the doc is new; on every write dedupeKey `tool:app:{pkg}:{date}`,
  * source {addon, ref:{date, toolId:'app:{pkg}'}}, summary + metrics rolled from every install in the doc ([roll]),
  * installs.{installId}, at (latest), updatedOn. Adding an app = one [Tool] entry, no new provider.
+ *
+ * The day row is team-visible like all activity, so it only carries counts and flag categories ([Tool.entryKeys],
+ * [cleanEntry]): no names, numbers or text. An app with [Tool.messagesPath] (22 Text) also sends its per-item details,
+ * which the kiosk writes AFTER the day row, in one batch, each as a full replace, to
+ *
+ *   students/{studentId}/{messagesPath}/{installId}_{logSeq}      e.g. students/{sid}/private/22text/messages/{msgId}
+ *
+ * readable and writable only by the student's createdBy parent (rules: everything under students/{sid}/private is createdBy-only).
+ * See 22 Text REPORTING-SPEC.md rev 3 / spec-change-per-message.md.
  * Pure (no Android) so it can be unit tested. studentId only, never childId.
  */
 object AppBridgePlan {
@@ -24,16 +33,20 @@ object AppBridgePlan {
     const val M_PUT_DAY = "putDay"
 
     const val INSTALLS = "installs"
-    /** One putDay wire, in UTF-8 bytes (apps cap their entry at ~600 KB). Over = denied too_large, never retried. */
+    /** One putDay wire, in UTF-8 bytes (entry + messages; apps chunk under ~600 KB). Over = denied too_large, never retried. */
     const val MAX_WIRE_BYTES = 700_000
     /** The whole merged doc, in UTF-8 bytes (Firestore's limit is 1 MiB; same cap as cloud/filterCheck's maxBytes). */
     const val MAX_DOC_BYTES = 800_000
     /** Apps look back 14 days; one day of slack for time zones. */
     const val MAX_AGE_DAYS = 15L
 
-    /** One summary segment: `{n} {singular|plural}` from metrics[key], shown only when not 0. key [TOP] = the top labels. */
+    /** At most this many message docs per putDay (Firestore: 500 writes per batch); the app sends the rest next time. */
+    const val MAX_MESSAGES = 400
+    /** At most this many flags kept per install on the day row (newest first). */
+    const val MAX_FLAGS = 200
+
+    /** One summary segment: `{n} {singular|plural}` from metrics[key], shown only when not 0. */
     data class Segment(val key: String, val singular: String, val plural: String = singular)
-    const val TOP = "top"
 
     /** One app on the bridge. [certs] empty = not published yet: every call is refused. */
     data class Tool(
@@ -45,6 +58,12 @@ object AppBridgePlan {
         /** metrics key copied to metrics.count (what /me's activity list counts). */
         val countKey: String,
         val segments: List<Segment>,
+        /** The only keys of an install entry written to the team-visible day row (others are dropped). */
+        val entryKeys: Set<String> = setOf("platform", "appVersion", "metrics", "flags"),
+        /** Per-item details path under students/{sid} (createdBy-parent-only area), or null = the app sends none. */
+        val messagesPath: String? = null,
+        /** The only keys of a message doc kept (others are dropped). */
+        val messageKeys: Set<String> = emptySet(),
     ) {
         val toolId get() = "app:$pkg"
     }
@@ -57,9 +76,11 @@ object AppBridgePlan {
             certs = setOf("1f2cdf9bd14d4e3a0c72521f13d9b4d2d64e7e09aced682987f43b1381474cda"),
             addon = "22text", docPrefix = "22text", title = "22 Text", countKey = "messages",
             segments = listOf(
-                Segment("received", "received"), Segment("sent", "sent"), Segment(TOP, ""),
-                Segment("flagged", "picture flagged", "pictures flagged"),
+                Segment("received", "received"), Segment("sent", "sent"), Segment("flagged", "needs review", "need review"),
             ),
+            messagesPath = "private/22text/messages",
+            messageKeys = setOf("v", "studentId", "date", "at", "installId", "logSeq", "dir", "contact", "others", "text",
+                "textTruncated", "codesRedacted", "status", "emergency", "attachments"),
         ),
     )
 
@@ -74,6 +95,8 @@ object AppBridgePlan {
     const val WHY_TOO_LARGE = Web22Plan.WHY_TOO_LARGE
     const val WHY_NOT_THIS_CHILD = Web22Plan.WHY_NOT_THIS_CHILD
     const val WHY_PIXELS = "pixels"
+    /** The day row was written, the message batch was refused: the kiosk's account isn't the student's createdBy parent. */
+    const val WHY_NOT_CREATOR = "not_creator"
 
     /**
      * Bridge-wide no-pixels rule (same strings cloud/filterCheck refuses): a wire carrying a data:<type>/ URI, a blob: URL
@@ -84,6 +107,9 @@ object AppBridgePlan {
     private val SID = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     private val INSTALL = Regex("^[A-Za-z0-9_-]{1,80}$")
+    private val MSG_ID = Regex("^[A-Za-z0-9_-]{1,80}_\\d{1,18}$")
+    private val WHY = Regex("^[a-z_]{1,32}$")
+    private val FLAG_KINDS = setOf("text", "picture")
 
     /** The calling app's [Tool] when one of the calling uid's [pkgs] is listed and signed with its pinned cert, else null. */
     fun callerTool(pkgs: List<String>, certsOf: (String) -> Set<String>, tools: List<Tool> = TOOLS): Tool? =
@@ -98,12 +124,66 @@ object AppBridgePlan {
     fun source(tool: Tool, date: String): Map<String, Any?> =
         linkedMapOf("addon" to tool.addon, "ref" to linkedMapOf("date" to date, "toolId" to tool.toolId))
 
-    /** One install's day from an app: written to installs.{[installId]} = [entry]. */
+    fun messagesPath(tool: Tool, studentId: String) = tool.messagesPath?.let { "students/$studentId/$it" }
+    fun msgId(installId: String, logSeq: Long) = "${installId}_$logSeq"
+    /** A flag's ref, relative to students/{sid}. */
+    fun flagRef(tool: Tool, msgId: String) = "${tool.messagesPath}/$msgId"
+
+    /** One message doc to write: the app's fields (allowed keys only) with at as epoch ms; the provider adds Timestamp, by, updatedOn. */
+    data class Message(val id: String, val path: String, val atMs: Long, val fields: Map<String, Any?>)
+
+    /** One install's day from an app: written to installs.{[installId]} = [entry]; then [messages] to [messagesPath]. */
     data class Day(val tool: Tool, val studentId: String, val path: String, val date: String, val installId: String,
-                   val entry: Map<String, Any?>, val atMs: Long)
+                   val entry: Map<String, Any?>, val atMs: Long, val messages: List<Message> = emptyList())
 
     /**
-     * Checks one putDay. Wire [docJson] = `{at: ISO-8601, installId, entry: {...}}`. [studentId] must be the child using
+     * The entry as written to the team-visible day row: only [Tool.entryKeys]; metrics keep numbers only; flags keep
+     * well-formed {msgId, at, kind, why, ref} (ref must be this tool's path for that msgId, msgId from this install),
+     * newest first, at most [MAX_FLAGS]. Nothing else (no names, numbers or text) reaches the team.
+     */
+    fun cleanEntry(tool: Tool, installId: String, entry: Map<String, Any?>): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        for ((k, v) in entry) if (k in tool.entryKeys) out[k] = when (k) {
+            "platform", "appVersion" -> (v as? String)?.take(40)
+            "metrics" -> (v as? Map<*, *>).orEmpty().entries.filter { it.key is String && it.value is Number }.associate { it.key as String to it.value }
+            "flags" -> (v as? List<*>).orEmpty().mapNotNull { cleanFlag(tool, installId, it) }
+                .sortedByDescending { it["at"] as String }.take(MAX_FLAGS)
+            else -> v
+        }
+        return out
+    }
+
+    private fun cleanFlag(tool: Tool, installId: String, x: Any?): Map<String, Any?>? {
+        val f = x as? Map<*, *> ?: return null
+        val id = f["msgId"] as? String ?: return null
+        if (!MSG_ID.matches(id) || !id.startsWith("${installId}_") || tool.messagesPath == null) return null
+        val at = (f["at"] as? String)?.takeIf { runCatching { Instant.parse(it) }.isSuccess } ?: return null
+        val kind = (f["kind"] as? String)?.takeIf { it in FLAG_KINDS } ?: return null
+        val why = (f["why"] as? String)?.takeIf { WHY.matches(it) } ?: return null
+        if (f["ref"] != flagRef(tool, id)) return null
+        return linkedMapOf("msgId" to id, "at" to at, "kind" to kind, "why" to why, "ref" to flagRef(tool, id))
+    }
+
+    /** The wire's messages as docs to write, or null = malformed (denied bad_doc). Each must be this student, day and install. */
+    fun checkMessages(tool: Tool, sid: String, date: String, installId: String, arr: List<*>): List<Message>? {
+        if (arr.isEmpty()) return emptyList()
+        val base = messagesPath(tool, sid) ?: return null
+        val out = LinkedHashMap<String, Message>()
+        for (x in arr) {
+            val m = x as? Map<*, *> ?: return null
+            val seq = (m["logSeq"] as? Number)?.toDouble()?.takeIf { it >= 0 && it == Math.floor(it) && it < 1e18 }?.toLong() ?: return null
+            if (m["studentId"] != sid || m["date"] != date || m["installId"] != installId) return null
+            val atMs = runCatching { Instant.parse(m["at"] as String).toEpochMilli() }.getOrNull() ?: return null
+            val id = msgId(installId, seq)
+            val fields = LinkedHashMap<String, Any?>()
+            for ((k, v) in m) if (k is String && k in tool.messageKeys) fields[k] = v
+            out[id] = Message(id, "$base/$id", atMs, fields)
+        }
+        return out.values.toList()
+    }
+
+    /**
+     * Checks one putDay. Wire [docJson] = `{at: ISO-8601, installId, entry: {...}, messages?: [...]}` (at most [MAX_MESSAGES]). [studentId] must be the child using
      * the device now ([activeStudentId]) or one the kiosk counted on that [date] ([usedOnDate]), so an app can't write
      * to another student's record. Returns (day, "") or (null, why).
      */
@@ -124,7 +204,11 @@ object AppBridgePlan {
         val install = o.optString("installId")
         if (!INSTALL.matches(install)) return null to WHY_BAD_DOC
         val atMs = runCatching { Instant.parse(o.optString("at")).toEpochMilli() }.getOrNull() ?: return null to WHY_BAD_DOC
-        return Day(tool, sid, path(tool, sid, d), d, install, Web22Plan.toMap(entry), atMs) to ""
+        val arr = o.optJSONArray("messages")
+        if (arr != null && arr.length() > MAX_MESSAGES) return null to WHY_TOO_LARGE
+        val msgs = checkMessages(tool, sid, d, install, arr?.let { Web22Plan.toMap(JSONObject().put("m", it))["m"] as? List<*> }.orEmpty())
+            ?: return null to WHY_BAD_DOC
+        return Day(tool, sid, path(tool, sid, d), d, install, cleanEntry(tool, install, Web22Plan.toMap(entry)), atMs, msgs) to ""
     }
 
     /** Base fields for a NEW doc (same shape as the 22 Web day doc, without flags/devices). */
@@ -152,22 +236,14 @@ object AppBridgePlan {
     }
 
     /**
-     * Fits this install's entry into the doc: when the merged doc (stored doc with installs.{installId} = entry) is over
-     * [MAX_DOC_BYTES], drops this install's OLDEST messages (entry.messages is newest first) and sets messagesTruncated.
-     * Metrics stay the app's full counts, so summary and totals stay true. null = it can't fit even with no messages.
+     * True when the merged doc (stored doc with installs.{installId} = entry, plus the fields written now) stays within
+     * [MAX_DOC_BYTES]. Entries are counts plus at most [MAX_FLAGS] flags (a few KB), so this only trips on a broken doc.
      */
-    fun fitEntry(day: Day, doc: Map<String, Any?>?): Map<String, Any?>? {
+    fun docFits(day: Day, doc: Map<String, Any?>?): Boolean {
         val others = LinkedHashMap(doc.orEmpty()).apply {
             put(INSTALLS, LinkedHashMap((get(INSTALLS) as? Map<*, *>).orEmpty()).apply { remove(day.installId) })
         }
-        // doc size ~ others + key + entry (+ summary/metrics/dedupeKey/source/updatedOn written now: small, allowed for)
-        val budget = MAX_DOC_BYTES - jsonBytes(others) - utf8(day.installId) - 2_048
-        var size = jsonBytes(day.entry)
-        if (size <= budget) return day.entry
-        val msgs = (day.entry["messages"] as? List<*>).orEmpty().toMutableList()
-        while (size > budget && msgs.isNotEmpty()) size -= jsonBytes(msgs.removeAt(msgs.size - 1)) + 1
-        if (size > budget) return null
-        return LinkedHashMap(day.entry).apply { put("messages", msgs); put("messagesTruncated", true) }
+        return jsonBytes(others) + utf8(day.installId) + jsonBytes(day.entry) + 2_048 <= MAX_DOC_BYTES
     }
 
     private fun num(x: Any?): Double = when (x) { is Number -> x.toDouble(); else -> 0.0 }.let { if (it.isNaN()) 0.0 else it }
@@ -176,28 +252,16 @@ object AppBridgePlan {
 
     /**
      * {summary, metrics} from the WHOLE doc [e] (every install). metrics = each numeric key of installs.*.metrics summed,
-     * plus count = metrics[countKey]. top = installs.*.top [{label: string, n: number}] merged by label, n desc then label
-     * (code-unit order), first 3.
-     * summary = the tool's segments with a value, joined with " · " (null when nothing), e.g.
-     * `12 received · 8 sent · Top: Mom, Sam · 1 picture flagged`.
+     * plus count = metrics[countKey]. summary = the tool's segments with a value, joined with " · " (null when nothing),
+     * e.g. `12 received · 8 sent · 2 need review`. No names: anything else in an install (a stray `top`) is ignored.
      */
     fun roll(tool: Tool, e: Map<String, Any?>): Map<String, Any?> {
         val installs = (e[INSTALLS] as? Map<*, *>)?.values.orEmpty().filterIsInstance<Map<*, *>>()
         val sums = LinkedHashMap<String, Double>()
-        val top = LinkedHashMap<String, Double>()
-        for (i in installs) {
+        for (i in installs)
             (i["metrics"] as? Map<*, *>)?.forEach { (k, v) -> if (k is String && v is Number) sums[k] = (sums[k] ?: 0.0) + num(v) }
-            (i[TOP] as? List<*>)?.forEach { x ->
-                val m = x as? Map<*, *> ?: return@forEach
-                    val label = (m["label"] as? String)?.trim().orEmpty()     // contract: label is a non-empty string,
-                val n = m["n"] as? Number ?: return@forEach                  // n is a number (others are skipped, as in the JS)
-                if (label.isNotEmpty()) top[label] = (top[label] ?: 0.0) + num(n)
-            }
-        }
-        val topLabels = top.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key }).take(3).map { it.key }
         val parts = tool.segments.mapNotNull { s ->
-            if (s.key == TOP) (if (topLabels.isEmpty()) null else "Top: ${topLabels.joinToString(", ")}")
-            else (sums[s.key] ?: 0.0).takeIf { it != 0.0 }?.let { "${js(it)} ${if (it == 1.0) s.singular else s.plural}" }
+            (sums[s.key] ?: 0.0).takeIf { it != 0.0 }?.let { "${js(it)} ${if (it == 1.0) s.singular else s.plural}" }
         }
         val metrics = LinkedHashMap<String, Any?>()
         sums.forEach { (k, v) -> metrics[k] = fs(v) }
@@ -209,12 +273,11 @@ object AppBridgePlan {
      * What the kiosk merges (set with merge) inside its transaction, given the doc as read ([doc], null = new):
      * base fields when new; every write dedupeKey, source, installs.{installId} (+ updatedAt), summary + metrics rolled
      * from the doc as it will be after this write, at (the later of stored and new via [latest]), updatedOn.
-     * The entry is first fitted to [MAX_DOC_BYTES] ([fitEntry]); null = it can't fit (the caller answers denied too_large).
+     * null = the merged doc would be over [MAX_DOC_BYTES] ([docFits]; the caller answers denied too_large).
      */
     fun mergeFields(day: Day, uid: String, doc: Map<String, Any?>?, at: Any?, updatedOn: Any?, updatedAt: Any?,
                     latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?>? {
-        val entry = fitEntry(day, doc) ?: return null
-        @Suppress("NAME_SHADOWING") val day = day.copy(entry = entry)
+        if (!docFits(day, doc)) return null
         val out = LinkedHashMap<String, Any?>()
         if (doc == null) out.putAll(base(day.tool, day.studentId, day.date, uid, at))
         @Suppress("UNCHECKED_CAST")
@@ -229,4 +292,8 @@ object AppBridgePlan {
         out["updatedOn"] = updatedOn
         return out
     }
+
+    /** One message doc as written (full replace): the app's fields with at = [at] (a Timestamp), by = [uid], updatedOn. */
+    fun messageFields(m: Message, uid: String, at: Any?, updatedOn: Any?): Map<String, Any?> =
+        LinkedHashMap(m.fields).apply { put("at", at); put("by", uid); put("updatedOn", updatedOn) }
 }
