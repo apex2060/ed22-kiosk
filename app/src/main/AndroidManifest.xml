@@ -158,6 +158,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".AppInstallResultReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".PolicyAlarmReceiver"
             android:exported="true">
             <intent-filter>

@@ -91,10 +91,26 @@ object Updater {
         val apkUrl = URL(manifestUrl, manifest.getString("url"))
         val expected = manifest.getString("sha256").lowercase()
         val apk = File(ctx.cacheDir, "update.apk")
+        val actual = download(apkUrl, apk)
+        if (actual != expected) {
+            apk.delete()
+            setStatus(ctx, "Downloaded $name but its SHA-256 did not match; will retry", checked = true)
+            return
+        }
+        setStatus(ctx, "Installing $name…", checked = true)
+        install(ctx, apk)
+    }
+
+    private fun install(ctx: Context, apk: File) {
+        installSession(ctx, apk, ctx.packageName, Intent(ctx, InstallResultReceiver::class.java))
+    }
+
+    /** Downloads [url] (https only, at most [MAX_APK_BYTES]) to [dest]; returns its SHA-256 (lowercase hex). */
+    internal fun download(url: URL, dest: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        httpGet(apkUrl).use { conn ->
+        httpGet(url).use { conn ->
             conn.inputStream.use { input ->
-                apk.outputStream().use { out ->
+                dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     var total = 0L
                     while (true) {
@@ -108,36 +124,36 @@ object Updater {
                 }
             }
         }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (actual != expected) {
-            apk.delete()
-            setStatus(ctx, "Downloaded $name but its SHA-256 did not match; will retry", checked = true)
-            return
-        }
-        setStatus(ctx, "Installing $name…", checked = true)
-        install(ctx, apk)
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun install(ctx: Context, apk: File) {
+    /**
+     * Writes [apk] into a PackageInstaller session for [pkg] and commits it; [result] (an explicit broadcast to one of our
+     * receivers) gets the outcome. Silent (no user action) when the app is device owner. Deletes [apk] afterwards.
+     */
+    internal fun installSession(ctx: Context, apk: File, pkg: String, result: Intent) {
         val installer = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(ctx.packageName)
+            setAppPackageName(pkg)
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         }
         val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            session.openWrite("base.apk", 0, apk.length()).use { out ->
-                apk.inputStream().use { it.copyTo(out) }
-                session.fsync(out)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                session.commit(PendingIntent.getBroadcast(ctx, id, result, flags).intentSender)
             }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            val result = PendingIntent.getBroadcast(
-                ctx, id, Intent(ctx, InstallResultReceiver::class.java), flags
-            )
-            session.commit(result.intentSender)
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw e
+        } finally {
+            apk.delete()
         }
-        apk.delete()
     }
 
     private fun httpGet(url: URL): Response {

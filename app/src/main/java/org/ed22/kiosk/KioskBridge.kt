@@ -87,6 +87,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private val dnsListener: (JSONObject) -> Unit = { s -> emit("dns", s) }
     private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
     private val screenshotSetupListener: (JSONObject) -> Unit = { s -> emit("screenshotSetup", s) }
+    private val appInstallListener: (JSONObject) -> Unit = { s -> emit("appInstall", s) }
     private val timeWarnListener: (Int) -> Unit = { left -> emit("deviceTimeWarning", JSONObject().put("minutesLeft", left)) }
 
     private inner class Call(val id: Int, val proxy: JavaScriptReplyProxy) {
@@ -126,6 +127,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DnsFilter.listeners += dnsListener
         PlaySetup.listeners += playListener
         ScreenshotSetup.listeners += screenshotSetupListener
+        AppInstall.listeners += appInstallListener
         DeviceSync.timeWarnListeners += timeWarnListener
     }
 
@@ -156,6 +158,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DnsFilter.listeners -= dnsListener
         PlaySetup.listeners -= playListener
         ScreenshotSetup.listeners -= screenshotSetupListener
+        AppInstall.listeners -= appInstallListener
         DeviceSync.timeWarnListeners -= timeWarnListener
         sensors.clearAll()
         try {
@@ -298,6 +301,9 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
                 DeviceSync.launch(activity, args.optString("package"))
                 call.ok()
             }
+            // Parent view only (no active child) and not on a House of Learning device; resolves the {id, at, phase, ok, why, …} payload.
+            "appsInstall" -> call.ok(AppInstall.startFromPage(activity, args))
+            "appsInstallStatus" -> call.ok(AppInstall.statusJson(activity))
             "playOpen" -> call.ok(PlaySetup.open(activity, (args.opt("minutes") as? Number)?.toInt()))
             "playClose" -> call.ok(PlaySetup.close(activity))
             "playStatus" -> call.ok(PlaySetup.statusJson(activity))

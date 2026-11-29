@@ -178,7 +178,11 @@
       list: method('appsList'),
       usage: method('appsUsage'),
       usageByChild: method('appsUsageByChild'),
-      launch: function (pkg) { return call('appsLaunch', { package: String(pkg) }); }
+      launch: function (pkg) { return call('appsLaunch', { package: String(pkg) }); },
+      // Install an app from an https APK (parent view only). opts: {url, sha256, package, versionCode?, certSha256?}.
+      // Resolves {id, at, phase, ok, why, package, versionCode, source}; kiosk.on('appInstall', fn) on every phase change.
+      install: function (opts) { return call('appsInstall', opts || {}); },
+      installStatus: method('appsInstallStatus')
     },
 
     // Device controls

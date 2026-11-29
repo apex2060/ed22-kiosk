@@ -87,6 +87,8 @@ object DeviceSync {
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
+        // installApp results can arrive after a restart (PackageInstaller broadcast); they still end in status.remote.
+        AppInstall.onRemoteDone = { s -> reportRemoteId(s.id, s.ok, s.why) }
         ScreenTime.start(app)
         HolVisit.onStart(app)
         enforce(app)
@@ -326,6 +328,8 @@ object DeviceSync {
                 val r = ScreenshotSetup.onCommand(app, RemoteCommands.id(cmd))
                 reportRemote(cmd, r.ok, r.why)
             }
+            // Install another app from an https APK (checks, progress and the result: AppInstall / AppInstallPlan).
+            AppInstallPlan.TYPE -> AppInstall.onCommand(app, cmd, RemoteCommands.id(cmd)!!)
             // End the visiting family's session; keep the hol-device identity and hol.on.
             "holLogout" -> HolVisit.end(app, "house")
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
@@ -399,7 +403,11 @@ object DeviceSync {
 
     /** status.remote {id, ok, why, at} for a command other than ring. */
     private fun reportRemote(cmd: JSONObject, ok: Boolean, why: String) {
-        val id = RemoteCommands.id(cmd) ?: return
+        reportRemoteId(RemoteCommands.id(cmd) ?: return, ok, why)
+    }
+
+    private fun reportRemoteId(id: String, ok: Boolean, why: String) {
+        if (!::app.isInitialized) return
         val docId = deviceDocId(app) ?: return
         if (auth.currentUser == null) return
         doc(docId).update("status.remote", RingPlan.remote(id, ok, why, System.currentTimeMillis()))
@@ -839,7 +847,7 @@ object DeviceSync {
             ) },
         ) + (Prefs.screenshotSetup(ctx)?.let {
             mapOf("screenshotSetup" to ScreenshotSetup.status(ctx).toMap())
-        } ?: emptyMap())
+        } ?: emptyMap()) + (AppInstall.state(ctx)?.let { mapOf("appInstall" to it.toMap()) } ?: emptyMap())
     }
 
     private fun appsHash(apps: List<LauncherApp>): String {
