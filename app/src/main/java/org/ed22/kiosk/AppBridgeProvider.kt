@@ -73,18 +73,22 @@ class AppBridgeProvider : ContentProvider() {
         val ref = db.document(day.path)
         val at = Timestamp(Date(day.atMs))
         return try {
-            Tasks.await(db.runTransaction { tx ->
+            val fits = Tasks.await(db.runTransaction { tx ->
                 val snap = tx.get(ref)
                 val doc = if (snap.exists()) snap.data.orEmpty() else null
-                tx.set(ref, AppBridgePlan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(),
-                    latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }), SetOptions.merge())
-                null
+                // Doc cap (800 KB, UTF-8) checked on the merged doc inside the transaction: oldest messages of this install go first.
+                val fields = AppBridgePlan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(),
+                    latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }) ?: return@runTransaction false
+                tx.set(ref, fields, SetOptions.merge())
+                true
             }, 15, TimeUnit.SECONDS)
-            answer(AppBridgePlan.OK, "")
+            if (fits == true) answer(AppBridgePlan.OK, "") else answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
         } catch (e: Exception) {
             // Offline / timeout / failure: nothing is written outside the transaction; the app keeps the day queued and retries.
+            // permission_denied (device's parent not on this child's team) and an oversized doc are final: denied, never retried.
             val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
             if (fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) answer(AppBridgePlan.DENIED, "permission_denied")
+            else if (fe?.code == FirebaseFirestoreException.Code.INVALID_ARGUMENT) answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
             else answer(AppBridgePlan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
         }
     }

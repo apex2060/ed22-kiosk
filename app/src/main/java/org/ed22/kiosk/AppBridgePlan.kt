@@ -24,7 +24,10 @@ object AppBridgePlan {
     const val M_PUT_DAY = "putDay"
 
     const val INSTALLS = "installs"
-    const val MAX_DOC_CHARS = 900_000
+    /** One putDay wire, in UTF-8 bytes (apps cap their entry at ~600 KB). Over = denied too_large, never retried. */
+    const val MAX_WIRE_BYTES = 700_000
+    /** The whole merged doc, in UTF-8 bytes (Firestore's limit is 1 MiB; same cap as cloud/filterCheck's maxBytes). */
+    const val MAX_DOC_BYTES = 800_000
     /** Apps look back 14 days; one day of slack for time zones. */
     const val MAX_AGE_DAYS = 15L
 
@@ -51,7 +54,7 @@ object AppBridgePlan {
         Tool(
             pkg = "org.ed22.text22",
             certs = emptySet(), // TODO: SHA-256 of the 22 Text release signing cert, once the key exists
-            addon = "22text", docPrefix = "22text", title = "22Text", countKey = "messages",
+            addon = "22text", docPrefix = "22text", title = "22 Text", countKey = "messages",
             segments = listOf(
                 Segment("received", "received"), Segment("sent", "sent"), Segment(TOP, ""),
                 Segment("flagged", "picture flagged", "pictures flagged"),
@@ -69,6 +72,13 @@ object AppBridgePlan {
     const val WHY_BAD_DOC = Web22Plan.WHY_BAD_DOC
     const val WHY_TOO_LARGE = Web22Plan.WHY_TOO_LARGE
     const val WHY_NOT_THIS_CHILD = Web22Plan.WHY_NOT_THIS_CHILD
+    const val WHY_PIXELS = "pixels"
+
+    /**
+     * Bridge-wide no-pixels rule (same strings cloud/filterCheck refuses): a wire carrying a data:<type>/ URI, a blob: URL
+     * or ;base64, anywhere is denied unread. Apps never send images; they neutralise these strings in user text first.
+     */
+    val NO_PIXELS = Regex("(?i)data:[a-z0-9.+-]+/|blob:|;base64,")
 
     private val SID = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
@@ -106,7 +116,8 @@ object AppBridgePlan {
         if (day == null || day.isAfter(today.plusDays(1)) || day.isBefore(today.minusDays(MAX_AGE_DAYS))) return null to WHY_BAD_DATE
         if (sid != activeStudentId && sid !in usedOnDate) return null to WHY_NOT_THIS_CHILD
         val raw = docJson.orEmpty()
-        if (raw.length > MAX_DOC_CHARS) return null to WHY_TOO_LARGE
+        if (utf8(raw) > MAX_WIRE_BYTES) return null to WHY_TOO_LARGE
+        if (NO_PIXELS.containsMatchIn(raw)) return null to WHY_PIXELS
         val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null to WHY_BAD_DOC
         val entry = o.optJSONObject("entry") ?: return null to WHY_BAD_DOC
         val install = o.optString("installId")
@@ -122,13 +133,50 @@ object AppBridgePlan {
         "byRole" to "system", "href" to null, "date" to date,
     )
 
+    /** UTF-8 byte length of [s]. */
+    fun utf8(s: String): Int = s.toByteArray(Charsets.UTF_8).size
+
+    /**
+     * Estimated stored size in bytes: the UTF-8 length of [v] rendered as JSON (escapes ignored; timestamps and other
+     * objects count 32). Used for the [MAX_DOC_BYTES] doc cap, which leaves ~240 KB of margin under Firestore's 1 MiB.
+     */
+    fun jsonBytes(v: Any?): Long = when (v) {
+        null -> 4
+        is Boolean -> 5
+        is Number -> v.toString().length.toLong()
+        is String -> utf8(v) + 2L
+        is Map<*, *> -> 2L + v.entries.sumOf { (k, x) -> utf8(k.toString()) + 4L + jsonBytes(x) }
+        is List<*> -> 2L + v.sumOf { jsonBytes(it) + 1L }
+        else -> 32
+    }
+
+    /**
+     * Fits this install's entry into the doc: when the merged doc (stored doc with installs.{installId} = entry) is over
+     * [MAX_DOC_BYTES], drops this install's OLDEST messages (entry.messages is newest first) and sets messagesTruncated.
+     * Metrics stay the app's full counts, so summary and totals stay true. null = it can't fit even with no messages.
+     */
+    fun fitEntry(day: Day, doc: Map<String, Any?>?): Map<String, Any?>? {
+        val others = LinkedHashMap(doc.orEmpty()).apply {
+            put(INSTALLS, LinkedHashMap((get(INSTALLS) as? Map<*, *>).orEmpty()).apply { remove(day.installId) })
+        }
+        // doc size ~ others + key + entry (+ summary/metrics/dedupeKey/source/updatedOn written now: small, allowed for)
+        val budget = MAX_DOC_BYTES - jsonBytes(others) - utf8(day.installId) - 2_048
+        var size = jsonBytes(day.entry)
+        if (size <= budget) return day.entry
+        val msgs = (day.entry["messages"] as? List<*>).orEmpty().toMutableList()
+        while (size > budget && msgs.isNotEmpty()) size -= jsonBytes(msgs.removeAt(msgs.size - 1)) + 1
+        if (size > budget) return null
+        return LinkedHashMap(day.entry).apply { put("messages", msgs); put("messagesTruncated", true) }
+    }
+
     private fun num(x: Any?): Double = when (x) { is Number -> x.toDouble(); else -> 0.0 }.let { if (it.isNaN()) 0.0 else it }
     private fun js(d: Double): String = if (d == Math.floor(d) && !d.isInfinite() && Math.abs(d) < 1e21) d.toLong().toString() else d.toString()
     private fun fs(d: Double): Any = if (d == Math.floor(d) && !d.isInfinite() && Math.abs(d) < 1e15) d.toLong() else d
 
     /**
      * {summary, metrics} from the WHOLE doc [e] (every install). metrics = each numeric key of installs.*.metrics summed,
-     * plus count = metrics[countKey]. top = installs.*.top [{label, n}] merged by label, n desc then label, first 3.
+     * plus count = metrics[countKey]. top = installs.*.top [{label: string, n: number}] merged by label, n desc then label
+     * (code-unit order), first 3.
      * summary = the tool's segments with a value, joined with " · " (null when nothing), e.g.
      * `12 received · 8 sent · Top: Mom, Sam · 1 picture flagged`.
      */
@@ -140,8 +188,9 @@ object AppBridgePlan {
             (i["metrics"] as? Map<*, *>)?.forEach { (k, v) -> if (k is String && v is Number) sums[k] = (sums[k] ?: 0.0) + num(v) }
             (i[TOP] as? List<*>)?.forEach { x ->
                 val m = x as? Map<*, *> ?: return@forEach
-                val label = m["label"]?.toString()?.trim().orEmpty()
-                if (label.isNotEmpty()) top[label] = (top[label] ?: 0.0) + num(m["n"])
+                    val label = (m["label"] as? String)?.trim().orEmpty()     // contract: label is a non-empty string,
+                val n = m["n"] as? Number ?: return@forEach                  // n is a number (others are skipped, as in the JS)
+                if (label.isNotEmpty()) top[label] = (top[label] ?: 0.0) + num(n)
             }
         }
         val topLabels = top.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key }).take(3).map { it.key }
@@ -159,9 +208,12 @@ object AppBridgePlan {
      * What the kiosk merges (set with merge) inside its transaction, given the doc as read ([doc], null = new):
      * base fields when new; every write dedupeKey, source, installs.{installId} (+ updatedAt), summary + metrics rolled
      * from the doc as it will be after this write, at (the later of stored and new via [latest]), updatedOn.
+     * The entry is first fitted to [MAX_DOC_BYTES] ([fitEntry]); null = it can't fit (the caller answers denied too_large).
      */
     fun mergeFields(day: Day, uid: String, doc: Map<String, Any?>?, at: Any?, updatedOn: Any?, updatedAt: Any?,
-                    latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?> {
+                    latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?>? {
+        val entry = fitEntry(day, doc) ?: return null
+        @Suppress("NAME_SHADOWING") val day = day.copy(entry = entry)
         val out = LinkedHashMap<String, Any?>()
         if (doc == null) out.putAll(base(day.tool, day.studentId, day.date, uid, at))
         @Suppress("UNCHECKED_CAST")

@@ -215,8 +215,14 @@ doc prefix, title, count key, summary segments). 22 Web keeps its own provider f
   by, byRole:'system', href, date`. Every write: `dedupeKey: 'tool:app:{pkg}:{date}'`, `source: {addon, ref:{date,
   toolId:'app:{pkg}'}}`, `installs.{installId}` (the app's entry + `updatedAt`), `summary` + `metrics` rolled from every
   install (`AppBridgePlan.roll`: numeric `installs.*.metrics` summed, `count` = the tool's count key, `Top:` from
-  `installs.*.top [{label, n}]`), `at` (latest), `updatedOn`. Same studentId/date/size checks and answers as 22 Web's
-  `putDay`. Offline: nothing is written; the app keeps the day queued and retries.
+  `installs.*.top [{label: string, n: number}]`; golden vectors in `app/src/test/resources/app-bridge-roll-vectors.json`,
+  shared with the Ed22-side node test), `at` (latest), `updatedOn`. Same studentId/date checks and answers as 22 Web's `putDay`.
+  Offline: nothing is written; the app keeps the day queued and retries.
+- **Sizes (UTF-8 bytes):** a wire over 700,000 bytes is `denied` `too_large`. The merged doc is capped at 800,000 bytes inside
+  the transaction: this install's oldest `messages` are dropped until it fits (`messagesTruncated: true`; metrics untouched);
+  if it can't fit at all, `denied` `too_large`. Firestore `INVALID_ARGUMENT` is also `denied`. No size failure is retried.
+- **No pixels:** any wire containing `data:<type>/`, `blob:` or `;base64,` is `denied` (`pixels`), for every bridge app.
+- **permission_denied** (the device's parent isn't on that child's team) is `denied`: the app doesn't retry, so that day is not reported.
 
 ### Installing other apps
 
