@@ -136,6 +136,7 @@ object AppInstall {
     /** Save, tell the page, upload status (status.appInstall; status.installedApps too once the app is there). */
     private fun update(c: Context, s: AppInstallPlan.State) {
         Prefs.setAppInstall(c, s)
+        if (s.phase == AppInstallPlan.Phase.INSTALLED && s.ok) runCatching { SmsRole.ensure(c) } // e.g. 22 Text just arrived
         emit(s)
         main.post { runCatching { DeviceSync.reportStatus(c) } }
     }

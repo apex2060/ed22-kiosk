@@ -172,30 +172,32 @@ upload screenshots at all.
 | Method | In | Out |
 | --- | --- | --- |
 | `status` | | `{signedIn, studentId}`: the child using the tablet (`""` = parent mode or signed out) |
-| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: <22 Web activity-v1 day JSON>}` | `{result: ok\|queued\|denied\|error, reason}` |
-| `filterCheck` | `{body: <filter-check/1 JSON>}` | `{result: ok\|error\|denied, status}` |
-| `siteToken` | | `{token, uid}`: explorerAuth custom token so ed22.org pages in 22 Web sign in as this account. Never logged. |
+| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: '{"at": ISO, "installId": "...", "entry": {...}, "messages": [...]}'}` | `{result: ok\|denied\|error, reason}` |
 
-- **Who may call:** every call is refused (`SecurityException`) unless the calling uid is `org.ed22.web22` signed with
-  the 22 Web certificate `a6062fd8…a93e` (`Web22Plan.CERTS`). 22 Web checks the other way too (provider owned by
-  `org.ed22.kiosk` with the Little Explorer release certificate).
-- **putDay → one doc per child per day**, `students/{studentId}/team/portfolio/activity/22web:{YYYY-MM-DD}` (date in the
-  tablet's zone, `status.timeZone`, else America/Phoenix). `studentId` must be the active child or one counted in screen
-  time that day; date within 15 days. One Firestore transaction, same rules as `cloud/filterCheck` (read the whole doc,
-  set with merge): a new doc gets the base fields (`Web22Plan.base`: `v, studentId, kind, source, planId, title, subject,
-  tags, at, by, byRole, href, web:{date}, flags:{}, devices:{}`); every write sets `dedupeKey:
-  'tool:app:org.ed22.web22:{date}'`, `source: {addon:'22web', ref:{date, toolId:'app:org.ed22.web22'}}`, `summary` +
-  `metrics` rebuilt from the whole doc (`Web22Plan.roll`, a port of filterCheck's `js.roll`), `visits.{installKey}`
-  (`{platform, activeSeconds, minutes, pageViews, blocked, sites, pages, updatedAt}`), `web.{date, minutes, pages,
-  blocked, activeSeconds}`, `at` (latest) and `updatedOn`. `flags` and `devices` are never written on an existing doc.
-  Offline: nothing is written; 22 Web keeps the day queued and retries. Field names live in `Web22Plan.Doc`.
-- **filterCheck** POSTs the filter-check/1 body to `https://us.ed22.org/project/mobile/cloud/filterCheck` with
-  `Content-Type: application/json`, `Authorization: Bearer <this account's Firebase ID token>` and `X-Ed22-Device:
-  <raw Prefs.deviceId>` (the explorerDevice claim). `device.studentId` is kept as 22 Web stamped it at detection
-  (filled with the active child only if missing); `device.deviceId` = device doc id (`exp_<uid>_<id>`); `device.installId`
-  and `logSeq` pass through. 2xx = `ok` (stored, duplicate, full, or no active student); 401 = token refreshed and
-  retried once, then `error`; 429 / 5xx / network = `error` (22 Web retries with backoff); other 4xx, including 400, = `denied` (dropped, never retried). Bodies over 8,000 characters are denied without sending.
-- `status.installedApps` entries carry `versionCode` and `versionName`.
+- **Who may call:** refused (`SecurityException`) unless the calling uid is a listed package signed with its pinned cert.
+  22 Text's release cert (`1f2cdf9b…4cda`) is listed. Listed certs are also pinned for `kiosk.install`.
+- **Step 1, the day row (team-visible):** `students/{studentId}/team/portfolio/activity/{docPrefix}:{date}` (22 Text:
+  `22text:{date}`), one transaction (read the whole doc, set with merge). New doc: `v, studentId, kind:'progress', source,
+  planId, title, subject, tags, at, by, byRole:'system', href, date`. Every write: `dedupeKey: 'tool:app:{pkg}:{date}'`,
+  `source: {addon, ref:{date, toolId:'app:{pkg}'}}`, `installs.{installId}` (+ `updatedAt`), `summary` + `metrics` rolled
+  from every install (`AppBridgePlan.roll`: numeric `installs.*.metrics` summed, `count` = the tool's count key, no names;
+  golden vectors in `app/src/test/resources/app-bridge-roll-vectors.json`, shared with the Ed22-side node test), `at`
+  (latest), `updatedOn`. The entry keeps only `platform, appVersion, metrics` (numbers) and well-formed `flags`
+  `[{msgId, at, kind: text|picture, why, ref}]` (max 200, newest first): no names, numbers or text reach the team.
+- **Step 2, the details (createdBy parent only):** for a tool with `messagesPath` (22 Text: `private/22text/messages`), one
+  batch `set` (full replace) of each `students/{studentId}/private/22text/messages/{installId}_{logSeq}` (at most 400 per call;
+  each must be this student, day and install; `at` becomes a Timestamp; `by`, `updatedOn` and `expireAt` = `at` + 45 days
+  (Timestamp, for the Firestore TTL policy; day rows never get it) added). A refused batch
+  (`permission_denied`) answers `denied` `not_creator`: the day row is already written. This is every batch until the
+  `students/{sid}/private` createdBy-only rule is deployed; 22 Text holds those messages and retries once a day.
+- **Sizes (UTF-8 bytes):** a wire over 700,000 bytes or over 400 messages is `denied` `too_large`. The merged day row is capped
+  at 800,000 bytes inside the transaction (`denied` `too_large`). Firestore `INVALID_ARGUMENT` is also `denied`. No size failure is retried.
+- **No pixels:** any wire containing `data:<type>/`, `blob:` or `;base64,` is `denied` (`pixels`), for every bridge app, messages included.
+- **permission_denied on the day row** (the device's parent isn't on that child's team) is `denied`: the app doesn't retry, so that day is not reported.
+- **Default SMS app (`SmsRole` / `SmsRolePlan`):** with a verified 22 Text installed, the kiosk (device owner) makes it the default
+  SMS app and, only once Android confirms the role, hides the stock SMS apps (and the previous role holder). If 22 Text is missing,
+  unverified or the role change fails, nothing is hidden and earlier-hidden apps are shown again. Runs on policy apply, after an
+  app install and with each status report; reported as `status.sms {ok, why, default, hidden}`.
 
 ### Installing other apps
 
