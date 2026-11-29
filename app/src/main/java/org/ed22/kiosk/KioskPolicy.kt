@@ -102,6 +102,8 @@ object KioskPolicy {
         AUTO_GRANT.forEach { grantPermission(ctx, it) }
         safely("accessibility allowlist") { allowShotService(ctx) }
         safely("screen lock token") { ScreenLock.ensureToken(ctx) }
+        // 22 Text as the SMS app, stock SMS apps hidden only once it holds the role (SmsRolePlan).
+        safely("sms role") { SmsRole.ensure(ctx) }
     }
 
     /**

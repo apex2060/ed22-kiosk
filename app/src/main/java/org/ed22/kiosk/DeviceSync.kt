@@ -841,6 +841,8 @@ object DeviceSync {
             "hol" to HolVisit.status(ctx),
             // Web filter (DnsPlan.status): mode / host / why / rev / ok / err / since / at.
             "dns" to DnsFilter.statusMap(ctx),
+            // 22 Text as default SMS app (SmsRolePlan): ok / why / default / hidden (stock SMS apps the kiosk hid).
+            "sms" to SmsRole.status(),
             "play" to PlaySetup.status(ctx).let { s -> mapOf(
                 "open" to s.open,
                 "deadline" to (s.deadline ?: 0L),
@@ -868,6 +870,7 @@ object DeviceSync {
         if (HolDevice.on(ctx) && HolDevice.explorerRef(ctx) != null) return reportExplorer(ctx)
         val id = deviceDocId(ctx) ?: return null
         val fields = HashMap<String, Any>()
+        SmsRole.ensure(ctx) // cheap when nothing changed; catches 22 Text installed/removed outside kiosk.install
         statusMap(ctx).forEach { (k, v) -> fields["status.$k"] = v }
         val apps = launcherApps(ctx)
         val hash = appsHash(apps)

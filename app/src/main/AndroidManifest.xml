@@ -49,6 +49,18 @@
         <package android:name="org.ed22.web22" />
         <!-- Apps on the generic bridge (AppBridgeProvider checks their signing certificates). -->
         <package android:name="org.ed22.text22" />
+        <!-- Stock SMS apps hidden once 22 Text holds the SMS role (SmsRolePlan.STOCK). -->
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.samsung.android.messaging" />
+        <package android:name="com.android.mms" />
+        <package android:name="com.android.messaging" />
+        <package android:name="com.oneplus.mms" />
+        <package android:name="com.motorola.messaging" />
+        <package android:name="com.sonyericsson.conversations" />
+        <package android:name="com.lge.message" />
+        <package android:name="com.htc.sense.mms" />
+        <package android:name="com.asus.message" />
+        <package android:name="com.verizon.messaging.vzmsgs" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

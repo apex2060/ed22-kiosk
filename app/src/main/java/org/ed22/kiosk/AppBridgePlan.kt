@@ -53,7 +53,8 @@ object AppBridgePlan {
     val TOOLS: List<Tool> = listOf(
         Tool(
             pkg = "org.ed22.text22",
-            certs = emptySet(), // TODO: SHA-256 of the 22 Text release signing cert, once the key exists
+            // apex2060/ed22-22text-android release key (alias ed22text)
+            certs = setOf("1f2cdf9bd14d4e3a0c72521f13d9b4d2d64e7e09aced682987f43b1381474cda"),
             addon = "22text", docPrefix = "22text", title = "22 Text", countKey = "messages",
             segments = listOf(
                 Segment("received", "received"), Segment("sent", "sent"), Segment(TOP, ""),
