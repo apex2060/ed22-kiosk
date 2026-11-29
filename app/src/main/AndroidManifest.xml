@@ -47,6 +47,8 @@
     <queries>
         <!-- 22 Web (Web22Provider checks its signing certificate). -->
         <package android:name="org.ed22.web22" />
+        <!-- Apps on the generic bridge (AppBridgeProvider checks their signing certificates). -->
+        <package android:name="org.ed22.text22" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -137,6 +139,12 @@
         <provider
             android:name=".Web22Provider"
             android:authorities="org.ed22.kiosk.web22"
+            android:exported="true" />
+
+        <!-- Generic Ed22 app bridge (22 Text, ...): child + day hand-off. Callers are checked in code (AppBridgePlan.TOOLS: package + pinned cert). -->
+        <provider
+            android:name=".AppBridgeProvider"
+            android:authorities="org.ed22.kiosk.apps"
             android:exported="true" />
 
         <receiver

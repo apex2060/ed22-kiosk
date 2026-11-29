@@ -29,7 +29,7 @@ object AppInstallPlan {
     val PINNED_CERTS: Map<String, Set<String>> = mapOf(
         // 22Web for Android (apex2060/ed22-22web-android release key)
         "org.ed22.web22" to setOf("a6062fd8ae6382738860ee5ebf87262131ed68f18a65efba12a6a5e00a49a93e"),
-    )
+    ) + AppBridgePlan.pinnedCerts() // apps on the generic bridge, once their release cert is set
 
     // why codes (exact strings the web side may show / match on)
     const val WHY_BAD_URL = "The APK link must be https"

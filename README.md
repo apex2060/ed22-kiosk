@@ -197,6 +197,27 @@ upload screenshots at all.
   retried once, then `error`; 429 / 5xx / network = `error` (22 Web retries with backoff); other 4xx, including 400, = `denied` (dropped, never retried). Bodies over 8,000 characters are denied without sending.
 - `status.installedApps` entries carry `versionCode` and `versionName`.
 
+### Generic app bridge (22 Text and future Ed22 apps)
+
+Other Ed22 apps use one shared provider instead of one each: `AppBridgeProvider` (`content://org.ed22.kiosk.apps`,
+`ContentProvider.call()` only). Adding an app = one `AppBridgePlan.Tool` entry (package, pinned release cert, addon,
+doc prefix, title, count key, summary segments). 22 Web keeps its own provider for now.
+
+| Method | Extras | Answer |
+|---|---|---|
+| `status` | | `{signedIn, studentId}` (studentId only; `""` = parent mode / nobody) |
+| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: '{"at": ISO, "installId": "...", "entry": {...}}'}` | `{result: ok\|denied\|error, reason}` |
+
+- **Who may call:** refused (`SecurityException`) unless the calling uid is a listed package signed with its pinned cert.
+  A tool with no cert yet (22 Text today) is always refused. Listed certs are also pinned for `kiosk.install`.
+- **Write:** `students/{studentId}/team/portfolio/activity/{docPrefix}:{date}` (22 Text: `22text:{date}`), one transaction
+  (read the whole doc, set with merge). New doc: `v, studentId, kind:'progress', source, planId, title, subject, tags, at,
+  by, byRole:'system', href, date`. Every write: `dedupeKey: 'tool:app:{pkg}:{date}'`, `source: {addon, ref:{date,
+  toolId:'app:{pkg}'}}`, `installs.{installId}` (the app's entry + `updatedAt`), `summary` + `metrics` rolled from every
+  install (`AppBridgePlan.roll`: numeric `installs.*.metrics` summed, `count` = the tool's count key, `Top:` from
+  `installs.*.top [{label, n}]`), `at` (latest), `updatedOn`. Same studentId/date/size checks and answers as 22 Web's
+  `putDay`. Offline: nothing is written; the app keeps the day queued and retries.
+
 ### Installing other apps
 
 Little Explorer can install another app from an https APK link, silently, as device owner, with the same

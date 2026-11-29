@@ -1,0 +1,93 @@
+package org.ed22.kiosk
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.Binder
+import android.os.Bundle
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Date
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+/**
+ * The generic Ed22 app bridge, `content://org.ed22.kiosk.apps`, used only through ContentProvider.call():
+ *  - `status`  -> {signedIn, studentId}  the child using the device ("" = parent mode / nobody)
+ *  - `putDay`  {studentId, date, doc} -> {result: ok|denied|error, reason}
+ *              merges installs.{installId} into students/{studentId}/team/portfolio/activity/{docPrefix}:{date}
+ *              in one transaction ([AppBridgePlan.mergeFields])
+ * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert.
+ * Same answers and failure handling as the 22 Web bridge ([Web22Provider]); no logging beyond what the kiosk already reports.
+ */
+class AppBridgeProvider : ContentProvider() {
+    override fun onCreate() = true
+    override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+    override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val ctx = context ?: return null
+        val pkgs = ctx.packageManager.getPackagesForUid(Binder.getCallingUid())?.toList().orEmpty()
+        val tool = AppBridgePlan.callerTool(pkgs, { Web22Provider.certs(ctx, it) }) ?: throw SecurityException("Not an allowed Ed22 app")
+        val token = Binder.clearCallingIdentity()
+        try {
+            return when (method) {
+                AppBridgePlan.M_STATUS -> status(ctx)
+                AppBridgePlan.M_PUT_DAY -> putDay(ctx, tool, extras ?: Bundle())
+                else -> null
+            }
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun status(ctx: Context): Bundle {
+        val signedIn = FirebaseAuth.getInstance().currentUser != null
+        return Bundle().apply {
+            putBoolean("signedIn", signedIn)
+            putString("studentId", if (signedIn) Prefs.activeStudentId(ctx).orEmpty() else "")
+        }
+    }
+
+    private fun putDay(ctx: Context, tool: AppBridgePlan.Tool, b: Bundle): Bundle {
+        val date = b.getString("date")
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        val used = runCatching { ScreenTime.statusMap(ctx)[date]?.keys.orEmpty() }.getOrDefault(emptySet())
+        val today = LocalDate.now(Web22Plan.zone(ZoneId.systemDefault().id))
+        val (day, why) = AppBridgePlan.checkDay(tool, b.getString("studentId"), date, b.getString("doc"), uid,
+            Prefs.activeStudentId(ctx), used, today)
+        if (day == null || uid == null) return answer(Web22Plan.resultFor(why), why)
+        val db = FirebaseFirestore.getInstance()
+        val ref = db.document(day.path)
+        val at = Timestamp(Date(day.atMs))
+        return try {
+            Tasks.await(db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                val doc = if (snap.exists()) snap.data.orEmpty() else null
+                tx.set(ref, AppBridgePlan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(),
+                    latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }), SetOptions.merge())
+                null
+            }, 15, TimeUnit.SECONDS)
+            answer(AppBridgePlan.OK, "")
+        } catch (e: Exception) {
+            // Offline / timeout / failure: nothing is written outside the transaction; the app keeps the day queued and retries.
+            val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
+            if (fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) answer(AppBridgePlan.DENIED, "permission_denied")
+            else answer(AppBridgePlan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
+        }
+    }
+
+    private fun answer(result: String, reason: String) = Bundle().apply { putString("result", result); putString("reason", reason) }
+}
