@@ -164,6 +164,27 @@ connected). Granting `WRITE_SECURE_SETTINGS` during install (Option B, step 5) s
 `tryGrant()` turn the service on without Settings. In House of Learning mode the tablet does not
 upload screenshots at all.
 
+### 22 Web bridge
+
+22 Web for Android (`org.ed22.web22`) has no sign-in of its own. It uses this kiosk's session through
+`Web22Provider` (`content://org.ed22.kiosk.web22`, `ContentProvider.call()` only):
+
+| Method | In | Out |
+| --- | --- | --- |
+| `status` | | `{signedIn, studentId}`: the child using the tablet (`""` = parent mode or signed out) |
+| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: <activity v1 JSON, at as ISO-8601>}` | `{result: ok\|queued\|denied\|error, reason}` |
+| `siteToken` | | `{token, uid}`: an explorerAuth custom token (`/project/mobile/cloud/explorerAuth`) so ed22.org pages in 22 Web sign in as this account; empty when signed out. Never logged. |
+
+- **Who may call:** every call is refused (`SecurityException`) unless the calling uid is `org.ed22.web22` signed with
+  the 22 Web certificate `a6062fd8…a93e` (`Web22Plan.CERTS`). 22 Web checks the other way too (provider owned by
+  `org.ed22.kiosk` with the Little Explorer release certificate).
+- **putDay** writes `students/{studentId}/team/portfolio/activity/22web:browse:{date}` (Firestore SDK, as the signed-in
+  account) in the same shape 22 Web desktop uses. `studentId` must be the active child or one counted in screen time on
+  that day; the date must be within 15 days. `studentId`, `by` (this account), `kind`, `byRole`, `source.addon`,
+  `dedupeKey` and `web.date` are set by the kiosk. `ok` = written; `queued` = in Firestore's offline queue (sent when
+  online); `denied` = bad input / not this child / permission denied (22 Web does not retry); `error` = signed out or
+  write failed (22 Web keeps it queued and retries). studentId only.
+
 ### Installing other apps
 
 Little Explorer can install another app from an https APK link, silently, as device owner, with the same
