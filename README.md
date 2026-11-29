@@ -164,6 +164,34 @@ connected). Granting `WRITE_SECURE_SETTINGS` during install (Option B, step 5) s
 `tryGrant()` turn the service on without Settings. In House of Learning mode the tablet does not
 upload screenshots at all.
 
+### Installing other apps
+
+Little Explorer can install another app from an https APK link, silently, as device owner, with the same
+PackageInstaller session the self-updater uses. Two ways in, sharing one code path (`AppInstall` / `AppInstallPlan`).
+**Approval and authentication happen on the Ed22 side**; the kiosk does not prompt for a PIN or require the parent view.
+
+- **Page (on the tablet):** `kiosk.install(url, {sha256?, package?, versionCode?, certSha256?})` (or
+  `kiosk.apps.install({url, ...})`), from any trusted ed22.org page (the bridge's normal origin check).
+- **Remote:** `policy.command` `{id: '<epoch ms>', type: 'installApp', url, sha256?, package?, versionCode?, certSha256?}`
+  (`status.features` has `'installApp'`). 2-minute freshness, run once per id, and it also runs while `locked` (it opens
+  nothing). The final result is also written to `status.remote` `{id, ok, why, at}`.
+
+Checks: `url` must be https (redirects stay https, max 200 MB); `sha256`, `package`, `versionCode` and `certSha256` are
+checked **only when given** (sha256 of the file; package name and versionCode read from the APK; `certSha256` = SHA-256 of
+the signing certificate, keytool `A6:06:…` style accepted). Always: the device must be device owner, one install at a time,
+`com.apex2060.softphone` and `org.ed22.kiosk` are never installed, updated or downgraded this way (by request or by what
+the APK turns out to be), a package listed in `AppInstallPlan.PINNED_CERTS` (currently `org.ed22.web22`) must be signed
+by its pinned certificate, and an APK older than the installed version is refused (same version = `installed` with why
+`Already installed`). Android itself also refuses an update signed with a different key.
+
+Progress is the payload `{id, at, phase, ok, why, package, versionCode, source}` (`source` = `remote` | `page`; `package`
+and `versionCode` are filled in from the APK at `verify`), returned by `install()` / `kiosk.installStatus()`, sent as
+`kiosk.on('appInstall', fn)` on every change, and written to `status.appInstall` (kept until the next install). Phases:
+`download`, `verify`, `install`, `installed`, `failed`. A flow still running after 15 minutes is reported as `failed`
+(`The install was interrupted; start it again`). After a successful install the app appears in `status.installedApps`
+with the same status write. The kiosk never writes `policy`, so allowing the new app for children stays with /me
+(`policy.allowedApps`).
+
 
 ## House of Learning
 
@@ -392,6 +420,8 @@ and pause while the screen is off.
 | `kiosk.policy.get()` | `{policy, rev, source: 'doc' \| 'local'}`: the policy in force (`rev` 0 = none) |
 | `kiosk.apps.usageByChild()` | Same map as `status.appUsageByChild`, from the local session log |
 | `kiosk.apps.launch(package)` | Opens the app; rejects unless the policy allows it right now |
+| `kiosk.install(url, {sha256?, package?, versionCode?, certSha256?})` / `kiosk.apps.install({url, ...})` | Starts a silent install from an https APK (Ed22 approves before calling); resolves `{id, at, phase, ok, why, package, versionCode, source}`. See [Installing other apps](#installing-other-apps) |
+| `kiosk.installStatus()` / `kiosk.apps.installStatus()` | The last install's payload (`phase: ''` if none) |
 | `kiosk.apps.usage()` | Time spent in apps opened through Little Explorer: `{"yyyy-MM-dd": {"<package>": {seconds, label, opens}}}` for the last 14 days (same as `status.appUsage`, see [Device account and policy](#device-account-and-policy)) |
 | `kiosk.play.open({minutes}?)` | Opens a temporary Google Play setup window and launches Play (default 15 minutes, clamped to 1–60). Resolves `{open, deadline, remainingMs}`. Rejects if Play is not installed or could not be started. The native side does not prompt for the parent PIN (see [Setting up Google Play](#setting-up-google-play)) |
 | `kiosk.play.close()` | Ends the window, restores the lockdown, and brings Little Explorer to the front if needed. Resolves the closed status |
@@ -487,6 +517,7 @@ policy: {
         // or {id: '<epoch ms>', type: 'openTool', studentId, toolId, title}   (opened by /mobile)
         // or {id: '<epoch ms>', type: 'playWindow', minutes?: 15}             // 0 = close; or type: 'playWindowClose'
         // or {id: '<epoch ms>', type: 'setupScreenshots'}                     // Android 11+; also runs while locked
+        // or {id: '<epoch ms>', type: 'installApp', url, sha256?, package?, versionCode?, certSha256?}  // also runs while locked
 }
 ```
 
@@ -527,6 +558,8 @@ policy: {
   to finish on the tablet). `ok:false` with `why` if no parent PIN is set. Progress is `status.screenshotSetup`
   `{id, at, phase, ok, why, full}` (kept until the next start). Phases: `pin`, `steps`, `settings`, `on`,
   `timeout`, `cancel`, `failed`.
+  **`installApp`** (`status.features` has `'installApp'`) installs an app from an https APK like `kiosk.install()`. Progress in `status.appInstall`, the result in `status.remote`. See
+  [Installing other apps](#installing-other-apps).
 - In the page, `kiosk.on('policy', fn)` gets the new policy on each change (`until` as epoch ms),
   and `kiosk.getAuth()` includes the cached one.
 

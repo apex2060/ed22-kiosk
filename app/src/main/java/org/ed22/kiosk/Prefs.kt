@@ -92,6 +92,23 @@ object Prefs {
             .commit()
     }
 
+    private const val KEY_APP_INSTALL = "appInstall"
+
+    /** The last app install flow ([AppInstallPlan]), or null if none has been started. */
+    fun appInstall(ctx: Context): AppInstallPlan.State? = runCatching {
+        val o = org.json.JSONObject(prefs(ctx).getString(KEY_APP_INSTALL, null) ?: return null)
+        AppInstallPlan.State(
+            id = o.getString("id"), at = o.getLong("at"),
+            phase = AppInstallPlan.Phase.fromWire(o.optString("phase")) ?: return null,
+            ok = o.optBoolean("ok"), why = o.optString("why"), pkg = o.optString("package"),
+            versionCode = if (o.isNull("versionCode")) null else o.optLong("versionCode"), source = o.optString("source"),
+        )
+    }.getOrNull()
+
+    fun setAppInstall(ctx: Context, s: AppInstallPlan.State) {
+        prefs(ctx).edit().putString(KEY_APP_INSTALL, s.toJson().toString()).commit()
+    }
+
     /** The child using the tablet (null = parent mode), from kiosk.setActiveChild or the doc's activeStudentId. */
     fun activeStudentId(ctx: Context): String? = prefs(ctx).getString(KEY_STUDENT, null)
 

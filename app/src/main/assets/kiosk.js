@@ -146,6 +146,16 @@
       return call('setActiveChild', { studentId: child == null ? null : String(child) });
     },
     signOut: method('signOut'),
+    // Install an app from an https APK link. opts (optional): {sha256, package, versionCode, certSha256}, each checked only
+    // when given. Resolves {id, at, phase, ok, why, package, versionCode, source}; kiosk.on('appInstall', fn) on every change.
+    install: function (url, opts) {
+      var o = {};
+      opts = opts || {};
+      for (var k in opts) { if (Object.prototype.hasOwnProperty.call(opts, k)) o[k] = opts[k]; }
+      o.url = String(url == null ? '' : url);
+      return call('appsInstall', o);
+    },
+    installStatus: method('appsInstallStatus'),
     // House of Learning: end the visiting family's session (does not sign the house out), arm the visit timer, report to the house doc.
     hol: {
       end: function (opts) { return call('holEnd', opts || {}); },
@@ -178,7 +188,10 @@
       list: method('appsList'),
       usage: method('appsUsage'),
       usageByChild: method('appsUsageByChild'),
-      launch: function (pkg) { return call('appsLaunch', { package: String(pkg) }); }
+      launch: function (pkg) { return call('appsLaunch', { package: String(pkg) }); },
+      // Same as kiosk.install, with the url inside opts: {url, sha256?, package?, versionCode?, certSha256?}.
+      install: function (opts) { return call('appsInstall', opts || {}); },
+      installStatus: method('appsInstallStatus')
     },
 
     // Device controls
