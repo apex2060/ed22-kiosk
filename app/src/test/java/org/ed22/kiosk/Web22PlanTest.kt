@@ -53,17 +53,20 @@ class Web22PlanTest {
         assertEquals("khanacademy.org", ((day.entry["sites"] as List<*>)[0] as Map<*, *>)["host"])
     }
 
-    @Test fun firstWriterCreatesTheDocWithTheContractBaseFields() {
+    @Test fun newDocGetsTheSpecBaseFieldsPlusEveryWriteFields() {
         val day = check().first!!
-        val f = Web22Plan.mergeFields(day, "1Ryan", emptySet(), emptyMap(), "AT", "NOW", "UPD")
-        assertEquals(listOf("v", "studentId", "kind", "source", "planId", "title", "summary", "metrics", "subject", "tags", "at",
-            "by", "byRole", "href", "dedupeKey", "web", "flags", "devices", "updatedOn", "visits"), f.keys.toList())
+        val f = Web22Plan.mergeFields(day, "1Ryan", null, "AT", "NOW", "UPD")
+        assertEquals(listOf("v", "studentId", "kind", "source", "planId", "title", "subject", "tags", "at", "by", "byRole", "href",
+            "web", "flags", "devices", "dedupeKey", "summary", "metrics", "visits", "updatedOn"), f.keys.toList())
         assertEquals(1L, f["v"]); assertEquals("k1", f["studentId"]); assertEquals("progress", f["kind"])
-        assertEquals(mapOf("addon" to "22web", "ref" to mapOf("date" to "2026-11-28")), f["source"])
+        assertEquals(mapOf("addon" to "22web", "ref" to mapOf("date" to "2026-11-28", "toolId" to "app:org.ed22.web22")), f["source"])
         assertNull(f["planId"]); assertNull(f["subject"]); assertNull(f["href"])
-        assertEquals("22Web", f["title"]); assertEquals("", f["summary"]); assertEquals(mapOf("count" to 0L), f["metrics"])
-        assertEquals(emptyList<Any?>(), f["tags"]); assertEquals("AT", f["at"]); assertEquals("1Ryan", f["by"]); assertEquals("system", f["byRole"])
-        assertEquals("22web:2026-11-28", f["dedupeKey"]); assertEquals(emptyMap<String, Any?>(), f["flags"]); assertEquals(emptyMap<String, Any?>(), f["devices"])
+        assertEquals("22Web", f["title"]); assertEquals(emptyList<Any?>(), f["tags"]); assertEquals("AT", f["at"])
+        assertEquals("1Ryan", f["by"]); assertEquals("system", f["byRole"])
+        assertEquals(emptyMap<String, Any?>(), f["flags"]); assertEquals(emptyMap<String, Any?>(), f["devices"])
+        assertEquals("tool:app:org.ed22.web22:2026-11-28", f["dedupeKey"])
+        assertEquals("3 min · 2 pages · Top: khanacademy.org", f["summary"])
+        assertEquals(mapOf("minutes" to 3L, "pages" to 2L, "count" to 2L, "flagged" to 0L), f["metrics"])
         assertEquals("NOW", f["updatedOn"])
         val web = f["web"] as Map<*, *>
         assertEquals("2026-11-28", web["date"]); assertEquals(3L, web["minutes"]); assertEquals(2L, web["pages"])
@@ -71,23 +74,55 @@ class Web22PlanTest {
         assertEquals("UPD", mine["updatedAt"]); assertEquals(190L, mine["activeSeconds"])
     }
 
-    @Test fun laterWritesNeverTouchFilterCheckFieldsOrBaseFields() {
+    @Test fun existingDocKeepsFlagsAndDevicesAndRollsTheWholeDoc() {
         val day = check().first!!
-        val existing = setOf("v", "studentId", "kind", "source", "planId", "title", "summary", "metrics", "subject", "tags", "at",
-            "by", "byRole", "href", "dedupeKey", "web", "flags", "devices", "updatedOn", "visits")
-        val other = mapOf("22web-other" to mapOf<String, Any?>("activeSeconds" to 600L, "pageViews" to 5L, "blocked" to 1L))
-        val f = Web22Plan.mergeFields(day, "1Ryan", existing, other, "AT", "NOW", "UPD")
-        assertEquals(setOf("visits", "web"), f.keys)                          // only the kiosk's own fields
-        assertEquals(setOf("22web-abc"), (f["visits"] as Map<*, *>).keys)     // other devices' entries are not rewritten
-        val web = f["web"] as Map<*, *>
-        assertEquals(790L, web["activeSeconds"]); assertEquals(13L, web["minutes"]); assertEquals(7L, web["pages"]); assertEquals(1L, web["blocked"])
-        // filterCheck created the doc but some base fields are missing: only those are added
-        val partial = Web22Plan.mergeFields(day, "1Ryan", setOf("flags", "devices", "summary", "metrics", "studentId"), emptyMap(), "AT", "NOW", "UPD")
-        Web22Plan.Doc.NEVER_AFTER_CREATE.forEach { assertFalse(it, partial.containsKey(it)) }
-        assertFalse(partial.containsKey("studentId")); assertTrue(partial.containsKey("title")); assertTrue(partial.containsKey("v"))
-        // offline: only this device's entry + web.date
-        val off = Web22Plan.offlineFields(day, "UPD")
-        assertEquals(setOf("visits", "web"), off.keys); assertEquals(mapOf("date" to "2026-11-28"), off["web"])
+        val doc = mapOf<String, Any?>(
+            "v" to 1L, "title" to "22Web", "at" to "OLD_AT", "devices" to mapOf("exp_1Ryan_x" to mapOf("seen" to 1L)),
+            "dedupeKey" to "22web:2026-11-28", // old key: replaced
+            "flags" to mapOf("i-1:7" to mapOf("action" to "blurred"), "i-1:8" to mapOf("action" to "reported")),
+            "visits" to mapOf("22web-other" to mapOf("minutes" to 10L, "pageViews" to 5L, "activeSeconds" to 600L,
+                "sites" to listOf(mapOf("host" to "www.KhanAcademy.org", "minutes" to 10L, "visits" to 5L)))),
+        )
+        val f = Web22Plan.mergeFields(day, "1Ryan", doc, "AT", "NOW", "UPD") { old, new -> if (old == "OLD_AT") "LATEST" else new }
+        assertEquals(setOf("dedupeKey", "source", "summary", "metrics", "visits", "web", "at", "updatedOn"), f.keys)
+        Web22Plan.Doc.NEVER_AFTER_CREATE.forEach { assertFalse(it, f.containsKey(it)) }
+        assertEquals("tool:app:org.ed22.web22:2026-11-28", f["dedupeKey"])
+        assertEquals(setOf("22web-abc"), (f["visits"] as Map<*, *>).keys)     // other installs are not rewritten
+        assertEquals("13 min · 7 pages · Top: khanacademy.org · 2 images flagged (1 blurred)", f["summary"])
+        assertEquals(mapOf("minutes" to 13L, "pages" to 7L, "count" to 7L, "flagged" to 2L), f["metrics"])
+        assertEquals(790L, (f["web"] as Map<*, *>)["activeSeconds"])
+        assertEquals("LATEST", f["at"])
+    }
+
+    @Test fun rollMatchesTheSpecExampleAndRules() {
+        // Spec example: Ethan's doc (Nov 28) -> exact summary
+        val ethan = mapOf<String, Any?>(
+            "visits" to mapOf(
+                "22web-a" to mapOf("minutes" to 12L, "pageViews" to 40L, "sites" to listOf(
+                    mapOf("host" to "us.ed22.org", "minutes" to 8L, "visits" to 20L),
+                    mapOf("host" to "www.google.com", "minutes" to 3L, "visits" to 15L),
+                    mapOf("host" to "example.com", "minutes" to 1L, "visits" to 5L))),
+                "22web-b" to mapOf("minutes" to 4L, "pageViews" to 11L, "sites" to listOf(
+                    mapOf("host" to "google.com", "minutes" to 1L, "visits" to 4L),
+                    mapOf("host" to "gettyimages.com", "minutes" to 3L, "visits" to 7L)))),
+            "flags" to (1..10).associate { "i:$it" to mapOf("action" to if (it <= 4) "blurred" else "reported") },
+        )
+        val r = Web22Plan.roll(ethan)
+        assertEquals("16 min · 51 pages · Top: us.ed22.org, google.com, gettyimages.com · 10 images flagged (4 blurred)", r["summary"])
+        assertEquals(mapOf("minutes" to 16L, "pages" to 51L, "count" to 51L, "flagged" to 10L), r["metrics"])
+        // nothing at all -> summary null; metrics still set as a whole map
+        assertEquals(mapOf("summary" to null, "metrics" to mapOf("minutes" to 0L, "pages" to 0L, "count" to 0L, "flagged" to 0L)), Web22Plan.roll(emptyMap()))
+        // only segments with a value; singulars; flags only; non-object visits ignored, every flag value counted
+        assertEquals("1 page", Web22Plan.roll(mapOf("visits" to mapOf("a" to mapOf("pageViews" to 1L), "b" to "junk")))["summary"])
+        assertEquals("1 image flagged", Web22Plan.roll(mapOf("flags" to mapOf("x" to mapOf("action" to "reported"))))["summary"])
+        assertEquals("2 images flagged", Web22Plan.roll(mapOf("flags" to mapOf("x" to true, "y" to mapOf<String, Any?>())))["summary"])
+        // Number(x) || 0: numeric strings count, junk is 0
+        assertEquals("5 min", Web22Plan.roll(mapOf("visits" to mapOf("a" to mapOf("minutes" to "5", "pageViews" to "x"))))["summary"])
+        // top: minutes desc, then visits desc, then host; at most 3
+        val tie = mapOf("visits" to mapOf("a" to mapOf("sites" to listOf(
+            mapOf("host" to "b.com", "minutes" to 1L, "visits" to 1L), mapOf("host" to "a.com", "minutes" to 1L, "visits" to 1L),
+            mapOf("host" to "c.com", "minutes" to 1L, "visits" to 2L), mapOf("host" to "d.com", "minutes" to 0L, "visits" to 9L)))))
+        assertEquals("Top: c.com, a.com, b.com", Web22Plan.roll(tie)["summary"])
     }
 
     @Test fun zoneFallsBackToPhoenix() {

@@ -30,7 +30,7 @@ object Web22Plan {
     /** 22 Web's image-filter report (metadata only, never pixels), forwarded unchanged except device.studentId / deviceId. */
     const val FILTER_URL = "https://us.ed22.org/project/mobile/cloud/filterCheck"
     const val FILTER_SCHEMA = "org.ed22.22web.filter-check/1"
-    const val MAX_FILTER_CHARS = 64_000
+    const val MAX_FILTER_CHARS = 8_000 // cloud/filterCheck refuses bigger bodies (400)
 
     // putDay `result`: ok = written, queued = in Firestore's offline queue, denied = never retry, error = retry later.
     const val OK = "ok"
@@ -54,22 +54,23 @@ object Web22Plan {
         PKG in pkgs && certsOf(PKG).any { it.lowercase() in CERTS }
 
     /**
-     * The per-child-per-day web activity doc (contract from Little Explorer, 2026-11-28), field names in one place.
+     * The per-child-per-day web activity doc (Little Explorer spec KIOSK-SPEC-Alphabetize-er.md), names in one place.
      *   students/{studentId}/team/portfolio/activity/22web:{YYYY-MM-DD}
-     * Whoever writes first (this kiosk or Little Explorer's filterCheck) creates it with the base fields ([base]).
-     * filterCheck owns flags, summary, metrics.count and devices. The kiosk only ever writes base fields that are
-     * missing (inside a transaction, so nothing is clobbered), its own `visits.{deviceId}`, and web.* totals.
+     * cloud/filterCheck owns flags.*; the kiosk owns visits.{installKey} and web.*. Both writers use one transaction
+     * (read the whole doc, set with merge): base fields when the doc is new; on every write dedupeKey, source,
+     * summary + metrics rebuilt from the whole doc ([roll], identical to filterCheck's js.roll), at, updatedOn.
      */
     object Doc {
-        const val ID_PREFIX = "22web"                 // doc id: 22web:YYYY-MM-DD (also dedupeKey)
+        const val ID_PREFIX = "22web"                 // doc id: 22web:YYYY-MM-DD
+        const val TOOL_ID = "app:org.ed22.web22"      // source.ref.toolId; dedupeKey = tool:{TOOL_ID}:{date}
         const val TITLE = "22Web"
-        const val VISITS = "visits"                   // kiosk: visits.{deviceId} = one device's browsing that day
+        const val VISITS = "visits"                   // kiosk: visits.{installKey} = one 22 Web install's day
         const val WEB = "web"                         // kiosk: web.{date, minutes, pages, blocked, activeSeconds}
-        const val FLAGS = "flags"                     // filterCheck only
-        const val DEVICES = "devices"                 // filterCheck only
-        const val SUMMARY = "summary"                 // filterCheck only (after creation)
-        const val METRICS = "metrics"                 // filterCheck only (metrics.count, after creation)
-        val NEVER_AFTER_CREATE = setOf(FLAGS, DEVICES, SUMMARY, METRICS)
+        const val FLAGS = "flags"                     // filterCheck only ({} when the kiosk creates the doc)
+        const val DEVICES = "devices"                 // filterCheck only ({} when the kiosk creates the doc)
+        const val SUMMARY = "summary"                 // both: rebuilt with roll on every write
+        const val METRICS = "metrics"                 // both: rebuilt with roll on every write (whole map)
+        val NEVER_AFTER_CREATE = setOf(FLAGS, DEVICES)
     }
 
     /** Phoenix when the tablet's zone id (status.timeZone) is missing or unknown. */
@@ -122,17 +123,18 @@ object Web22Plan {
         return Day(sid, path(sid, d), d, dev, entry, atMs) to ""
     }
 
-    /** The base fields Little Explorer specified, for the writer that creates the doc. */
-    fun base(studentId: String, date: String, uid: String, at: Any?, updatedOn: Any?): Map<String, Any?> = linkedMapOf(
-        "v" to 1L, "studentId" to studentId, "kind" to "progress",
-        "source" to linkedMapOf("addon" to ADDON, "ref" to linkedMapOf("date" to date)),
-        "planId" to null, "title" to Doc.TITLE, Doc.SUMMARY to "", Doc.METRICS to linkedMapOf("count" to 0L),
-        "subject" to null, "tags" to emptyList<Any?>(), "at" to at, "by" to uid, "byRole" to "system", "href" to null,
-        "dedupeKey" to docId(date), Doc.WEB to linkedMapOf("date" to date), Doc.FLAGS to emptyMap<String, Any?>(),
-        Doc.DEVICES to emptyMap<String, Any?>(), "updatedOn" to updatedOn,
+    fun dedupeKey(date: String) = "tool:${Doc.TOOL_ID}:$date"
+    fun source(date: String): Map<String, Any?> = linkedMapOf("addon" to ADDON, "ref" to linkedMapOf("date" to date, "toolId" to Doc.TOOL_ID))
+
+    /** Base fields for a NEW doc, exactly as the spec lists them. */
+    fun base(studentId: String, date: String, uid: String, at: Any?): Map<String, Any?> = linkedMapOf(
+        "v" to 1L, "studentId" to studentId, "kind" to "progress", "source" to source(date),
+        "planId" to null, "title" to Doc.TITLE, "subject" to null, "tags" to emptyList<Any?>(), "at" to at, "by" to uid,
+        "byRole" to "system", "href" to null, Doc.WEB to linkedMapOf("date" to date),
+        Doc.FLAGS to emptyMap<String, Any?>(), Doc.DEVICES to emptyMap<String, Any?>(),
     )
 
-    /** web.* totals over every device in visits (this one included). */
+    /** web.* totals over every install in visits (this one included). */
     fun webTotals(date: String, visits: Map<String, Map<String, Any?>>): Map<String, Any?> {
         var active = 0L; var pages = 0L; var blocked = 0L
         for (v in visits.values) {
@@ -143,26 +145,80 @@ object Web22Plan {
         return linkedMapOf("date" to date, "minutes" to minutes(active.toDouble()), "pages" to pages, "blocked" to blocked, "activeSeconds" to active)
     }
 
-    /**
-     * What the kiosk merges (Firestore set with merge) inside its transaction. [present] = top-level fields the doc
-     * already has (empty when it doesn't exist): only missing base fields are added, so a doc filterCheck created is
-     * never overwritten; then visits.{deviceId} and web totals. [otherVisits] = the doc's visits map as read.
-     */
-    fun mergeFields(day: Day, uid: String, present: Set<String>, otherVisits: Map<String, Map<String, Any?>>,
-                    at: Any?, updatedOn: Any?, updatedAt: Any?): Map<String, Any?> {
-        val out = LinkedHashMap<String, Any?>()
-        base(day.studentId, day.date, uid, at, updatedOn).forEach { (k, v) -> if (k !in present) out[k] = v }
-        val entry = day.entry + ("updatedAt" to updatedAt)
-        out[Doc.VISITS] = mapOf(day.deviceId to entry)
-        out[Doc.WEB] = webTotals(day.date, otherVisits + (day.deviceId to day.entry))
-        return out
+    // ---- roll: port of filterCheck's js.roll (spec section 2); JS Number()/truthiness kept ----
+
+    /** JS `Number(x) || 0`. */
+    private fun num(x: Any?): Double {
+        val d = when (x) {
+            null -> 0.0
+            is Number -> x.toDouble()
+            is Boolean -> if (x) 1.0 else 0.0
+            is String -> x.trim().let { if (it.isEmpty()) 0.0 else it.toDoubleOrNull() ?: Double.NaN }
+            else -> Double.NaN
+        }
+        return if (d.isNaN()) 0.0 else d
     }
 
-    /** Offline (no transaction possible): only this device's visits entry and web.date; base fields come later. */
-    fun offlineFields(day: Day, updatedAt: Any?): Map<String, Any?> = linkedMapOf(
-        Doc.VISITS to mapOf(day.deviceId to (day.entry + ("updatedAt" to updatedAt))),
-        Doc.WEB to linkedMapOf("date" to day.date),
-    )
+    /** JS number -> string for whole numbers and plain decimals ("16", "16.5"). */
+    private fun js(d: Double): String = if (d == Math.floor(d) && !d.isInfinite() && Math.abs(d) < 1e21) d.toLong().toString() else d.toString()
+
+    /** Whole numbers as Long (what Firestore stores for integers), else Double. */
+    private fun fs(d: Double): Any = if (d == Math.floor(d) && !d.isInfinite() && Math.abs(d) < 1e15) d.toLong() else d
+
+    /** {summary, metrics} from the WHOLE doc [e] (visits of every install + flags), byte-identical to js.roll. */
+    fun roll(e: Map<String, Any?>): Map<String, Any?> {
+        val visits = (e[Doc.VISITS] as? Map<*, *>)?.values.orEmpty().filterIsInstance<Map<*, *>>()
+        val flags = (e[Doc.FLAGS] as? Map<*, *>)?.values.orEmpty()
+        class Site(val h: String, var minutes: Double = 0.0, var visits: Double = 0.0)
+        val sites = LinkedHashMap<String, Site>()
+        fun sum(k: String) = visits.fold(0.0) { n, v -> n + num(v[k]) }
+        fun s(n: Double, w: String) = "${js(n)} $w${if (n == 1.0) "" else "s"}"
+        for (v in visits) for (x in (v["sites"] as? List<*>).orEmpty()) {
+            val h = ((x as? Map<*, *>)?.get("host")?.toString() ?: "").lowercase().replace(Regex("^www\\."), "")
+            if (h.isEmpty()) continue
+            val o = sites.getOrPut(h) { Site(h) }
+            o.minutes += num((x as Map<*, *>)["minutes"]); o.visits += num(x["visits"])
+        }
+        val minutes = sum("minutes"); val pages = sum("pageViews")
+        val flagged = flags.size.toDouble()
+        val blurred = flags.count { (it as? Map<*, *>)?.get("action") == "blurred" }
+        val top = sites.values.sortedWith(compareByDescending<Site> { it.minutes }.thenByDescending { it.visits }.thenBy { it.h })
+            .take(3).map { it.h }
+        val parts = listOfNotNull(
+            if (minutes != 0.0) "${js(minutes)} min" else null,
+            if (pages != 0.0) s(pages, "page") else null,
+            if (top.isNotEmpty()) "Top: ${top.joinToString(", ")}" else null,
+            if (flagged != 0.0) "${s(flagged, "image")} flagged${if (blurred > 0) " ($blurred blurred)" else ""}" else null,
+        )
+        return linkedMapOf(
+            Doc.SUMMARY to parts.joinToString(" · ").ifEmpty { null },
+            Doc.METRICS to linkedMapOf("minutes" to fs(minutes), "pages" to fs(pages), "count" to fs(pages), "flagged" to fs(flagged)),
+        )
+    }
+
+    /**
+     * What the kiosk merges (set with merge) inside its transaction, given the doc as read ([doc], null = new).
+     * New doc: the base fields. Every write: dedupeKey, source, visits.{installKey}, web totals, at (latest),
+     * updatedOn, and summary + metrics rolled from the doc as it will be after this write. flags/devices are
+     * only ever written as {} on a new doc. [latest] picks the later of the stored `at` and [at].
+     */
+    fun mergeFields(day: Day, uid: String, doc: Map<String, Any?>?, at: Any?, updatedOn: Any?, updatedAt: Any?,
+                    latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        if (doc == null) out.putAll(base(day.studentId, day.date, uid, at))
+        @Suppress("UNCHECKED_CAST")
+        val visits = LinkedHashMap((doc?.get(Doc.VISITS) as? Map<String, Map<String, Any?>>).orEmpty())
+        visits[day.deviceId] = day.entry
+        val after = LinkedHashMap(doc.orEmpty()).apply { put(Doc.VISITS, visits) }
+        out["dedupeKey"] = dedupeKey(day.date)
+        out["source"] = source(day.date)
+        out.putAll(roll(after))
+        out[Doc.VISITS] = mapOf(day.deviceId to (day.entry + ("updatedAt" to updatedAt)))
+        out[Doc.WEB] = webTotals(day.date, visits)
+        out["at"] = if (doc == null) at else latest(doc["at"], at)
+        out["updatedOn"] = updatedOn
+        return out
+    }
 
     /**
      * filterCheck HTTP status -> what to do: 2xx stored (incl. duplicate / full / no active student) = [OK];
