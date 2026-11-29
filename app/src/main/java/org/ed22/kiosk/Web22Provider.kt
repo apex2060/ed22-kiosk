@@ -30,8 +30,8 @@ import java.util.concurrent.TimeoutException
  * The 22 Web bridge, `content://org.ed22.kiosk.web22`, used only through ContentProvider.call():
  *  - `status`    -> {signedIn, studentId}  the child using the tablet ("" = parent mode / nobody)
  *  - `putDay`    {studentId, date, doc} -> {result: ok|queued|denied|error, reason}
- *                merges into students/{studentId}/team/portfolio/activity/22web:{date} (one doc per child per day,
- *                web.devices.{deviceId} per device; never touches `flags`) as this kiosk's account
+ *                merges into students/{studentId}/team/portfolio/activity/22web:{date} (one doc per child per day;
+ *                visits.{installKey} per 22 Web install; flags/devices only as {} on a new doc) in one transaction
  *  - `siteToken` -> {token, uid}  an explorerAuth custom token for ed22.org pages in 22 Web (never logged)
  *  - `filterCheck` {body} -> {result: ok|error|denied, status}  POSTs 22 Web's filter-check/1 report to
  *                [Web22Plan.FILTER_URL] with this kiosk's JWT; ok = stored, denied = drop, error = retry later
@@ -85,29 +85,21 @@ class Web22Provider : ContentProvider() {
         val ref = db.document(day.path)
         val at = Timestamp(Date(day.atMs))
         return try {
-            // Online: read the doc; add only missing base fields; merge visits.{deviceId} + web totals. Never flags,
-            // summary, metrics or devices once the doc exists (Little Explorer's filterCheck owns those).
+            // One transaction, same rules as cloud/filterCheck: read the whole doc, then set with merge (base fields when
+            // new; dedupeKey, source, summary/metrics rolled from the whole doc, visits.{installKey}, web.*, at, updatedOn).
             Tasks.await(db.runTransaction { tx ->
                 val snap = tx.get(ref)
-                val present = if (snap.exists()) snap.data.orEmpty().keys else emptySet()
-                @Suppress("UNCHECKED_CAST")
-                val visits = (snap.get(Web22Plan.Doc.VISITS) as? Map<String, Map<String, Any?>>).orEmpty()
-                tx.set(ref, Web22Plan.mergeFields(day, uid, present, visits, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp()), SetOptions.merge())
+                val doc = if (snap.exists()) snap.data.orEmpty() else null
+                tx.set(ref, Web22Plan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(),
+                    latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }), SetOptions.merge())
                 null
             }, 15, TimeUnit.SECONDS)
             answer(Web22Plan.OK, "")
         } catch (e: Exception) {
+            // Offline / timeout / failure: nothing is written outside the transaction; 22 Web keeps the day queued and retries.
             val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
-            when {
-                fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> answer(Web22Plan.DENIED, "permission_denied")
-                e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE -> {
-                    // Offline: merge only this device's visits entry; Firestore queues it. The base fields are added by
-                    // the next online write (or by filterCheck), because only a transaction can tell they are missing.
-                    ref.set(Web22Plan.offlineFields(day, FieldValue.serverTimestamp()), SetOptions.merge())
-                    answer(Web22Plan.QUEUED, "offline")
-                }
-                else -> answer(Web22Plan.ERROR, "write_failed")
-            }
+            if (fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) answer(Web22Plan.DENIED, "permission_denied")
+            else answer(Web22Plan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
         }
     }
 

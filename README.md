@@ -181,18 +181,20 @@ upload screenshots at all.
   `org.ed22.kiosk` with the Little Explorer release certificate).
 - **putDay → one doc per child per day**, `students/{studentId}/team/portfolio/activity/22web:{YYYY-MM-DD}` (date in the
   tablet's zone, `status.timeZone`, else America/Phoenix). `studentId` must be the active child or one counted in screen
-  time that day; date within 15 days. In a transaction: if base fields are missing (the doc doesn't exist yet, or was
-  created offline), the missing ones are added (`Web22Plan.base`); then the kiosk merges only `visits.{deviceId}` (this
-  device's day: `{platform, activeSeconds, minutes, pageViews, blocked, sites, pages, updatedAt}`) and `web` totals
-  (`{date, minutes, pages, blocked, activeSeconds}` over all devices). It never writes `flags`, `summary`, `metrics` or
-  `devices` once the doc exists (Little Explorer's filterCheck owns them). Offline: only `visits.{deviceId}` +
-  `web.date` are merged and queued. Field names live in `Web22Plan.Doc`.
+  time that day; date within 15 days. One Firestore transaction, same rules as `cloud/filterCheck` (read the whole doc,
+  set with merge): a new doc gets the base fields (`Web22Plan.base`: `v, studentId, kind, source, planId, title, subject,
+  tags, at, by, byRole, href, web:{date}, flags:{}, devices:{}`); every write sets `dedupeKey:
+  'tool:app:org.ed22.web22:{date}'`, `source: {addon:'22web', ref:{date, toolId:'app:org.ed22.web22'}}`, `summary` +
+  `metrics` rebuilt from the whole doc (`Web22Plan.roll`, a port of filterCheck's `js.roll`), `visits.{installKey}`
+  (`{platform, activeSeconds, minutes, pageViews, blocked, sites, pages, updatedAt}`), `web.{date, minutes, pages,
+  blocked, activeSeconds}`, `at` (latest) and `updatedOn`. `flags` and `devices` are never written on an existing doc.
+  Offline: nothing is written; 22 Web keeps the day queued and retries. Field names live in `Web22Plan.Doc`.
 - **filterCheck** POSTs the filter-check/1 body to `https://us.ed22.org/project/mobile/cloud/filterCheck` with
   `Content-Type: application/json`, `Authorization: Bearer <this account's Firebase ID token>` and `X-Ed22-Device:
   <raw Prefs.deviceId>` (the explorerDevice claim). `device.studentId` is kept as 22 Web stamped it at detection
   (filled with the active child only if missing); `device.deviceId` = device doc id (`exp_<uid>_<id>`); `device.installId`
   and `logSeq` pass through. 2xx = `ok` (stored, duplicate, full, or no active student); 401 = token refreshed and
-  retried once, then `error`; 429 / 5xx / network = `error` (22 Web retries with backoff); other 4xx = `denied` (dropped).
+  retried once, then `error`; 429 / 5xx / network = `error` (22 Web retries with backoff); other 4xx, including 400, = `denied` (dropped, never retried). Bodies over 8,000 characters are denied without sending.
 - `status.installedApps` entries carry `versionCode` and `versionName`.
 
 ### Installing other apps
