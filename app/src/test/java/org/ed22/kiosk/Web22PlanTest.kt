@@ -39,33 +39,79 @@ class Web22PlanTest {
         assertFalse(Web22Plan.callerOk(emptyList()) { setOf(cert) })
     }
 
-    @Test fun validDayIsWrittenToTheChildsActivityAsTheKioskAccount() {
+    @Test fun validDayBecomesThisDevicesVisitsEntry() {
         val (day, why) = check()
         assertEquals("", why)
         assertNotNull(day!!)
-        assertEquals("students/k1/team/portfolio/activity/22web:browse:2026-11-28", day.path)
+        assertEquals("students/k1/team/portfolio/activity/22web:2026-11-28", day.path)
+        assertEquals("22web-abc", day.deviceId)
         assertEquals(Instant.parse("2026-11-28T17:02:03Z").toEpochMilli(), day.atMs)
-        assertFalse(day.fields.containsKey("at")) // the provider adds it as a Timestamp
-        assertEquals("1Ryan", day.fields["by"])
-        assertEquals("k1", day.fields["studentId"])
-        assertEquals(3L, (day.fields["metrics"] as Map<*, *>)["minutes"])
-        val web = day.fields["web"] as Map<*, *>
-        assertEquals(190L, web["activeSeconds"])
-        assertEquals("https://khanacademy.org/", ((web["visits"] as List<*>)[0] as Map<*, *>)["url"])
-        assertEquals("22web", (day.fields["source"] as Map<*, *>)["addon"])
+        assertEquals(190L, day.entry["activeSeconds"])
+        assertEquals(3L, day.entry["minutes"])
+        assertEquals(2L, day.entry["pageViews"])
+        assertEquals("https://khanacademy.org/", ((day.entry["pages"] as List<*>)[0] as Map<*, *>)["url"])
+        assertEquals("khanacademy.org", ((day.entry["sites"] as List<*>)[0] as Map<*, *>)["host"])
     }
 
-    @Test fun identityFieldsComeFromTheKioskNot22Web() {
-        val forged = doc().put("studentId", "someoneElse").put("by", "attacker").put("dedupeKey", "x").put("kind", "award")
-            .put("source", JSONObject().put("addon", "other"))
-        forged.getJSONObject("web").put("date", "2020-01-01")
-        val (day, _) = check(json = forged.toString())
-        assertEquals("k1", day!!.fields["studentId"])
-        assertEquals("1Ryan", day.fields["by"])
-        assertEquals("22web:browse:2026-11-28", day.fields["dedupeKey"])
-        assertEquals("progress", day.fields["kind"])
-        assertEquals("22web", (day.fields["source"] as Map<*, *>)["addon"])
-        assertEquals("2026-11-28", (day.fields["web"] as Map<*, *>)["date"])
+    @Test fun firstWriterCreatesTheDocWithTheContractBaseFields() {
+        val day = check().first!!
+        val f = Web22Plan.mergeFields(day, "1Ryan", emptySet(), emptyMap(), "AT", "NOW", "UPD")
+        assertEquals(listOf("v", "studentId", "kind", "source", "planId", "title", "summary", "metrics", "subject", "tags", "at",
+            "by", "byRole", "href", "dedupeKey", "web", "flags", "devices", "updatedOn", "visits"), f.keys.toList())
+        assertEquals(1L, f["v"]); assertEquals("k1", f["studentId"]); assertEquals("progress", f["kind"])
+        assertEquals(mapOf("addon" to "22web", "ref" to mapOf("date" to "2026-11-28")), f["source"])
+        assertNull(f["planId"]); assertNull(f["subject"]); assertNull(f["href"])
+        assertEquals("22Web", f["title"]); assertEquals("", f["summary"]); assertEquals(mapOf("count" to 0L), f["metrics"])
+        assertEquals(emptyList<Any?>(), f["tags"]); assertEquals("AT", f["at"]); assertEquals("1Ryan", f["by"]); assertEquals("system", f["byRole"])
+        assertEquals("22web:2026-11-28", f["dedupeKey"]); assertEquals(emptyMap<String, Any?>(), f["flags"]); assertEquals(emptyMap<String, Any?>(), f["devices"])
+        assertEquals("NOW", f["updatedOn"])
+        val web = f["web"] as Map<*, *>
+        assertEquals("2026-11-28", web["date"]); assertEquals(3L, web["minutes"]); assertEquals(2L, web["pages"])
+        val mine = (f["visits"] as Map<*, *>)["22web-abc"] as Map<*, *>
+        assertEquals("UPD", mine["updatedAt"]); assertEquals(190L, mine["activeSeconds"])
+    }
+
+    @Test fun laterWritesNeverTouchFilterCheckFieldsOrBaseFields() {
+        val day = check().first!!
+        val existing = setOf("v", "studentId", "kind", "source", "planId", "title", "summary", "metrics", "subject", "tags", "at",
+            "by", "byRole", "href", "dedupeKey", "web", "flags", "devices", "updatedOn", "visits")
+        val other = mapOf("22web-other" to mapOf<String, Any?>("activeSeconds" to 600L, "pageViews" to 5L, "blocked" to 1L))
+        val f = Web22Plan.mergeFields(day, "1Ryan", existing, other, "AT", "NOW", "UPD")
+        assertEquals(setOf("visits", "web"), f.keys)                          // only the kiosk's own fields
+        assertEquals(setOf("22web-abc"), (f["visits"] as Map<*, *>).keys)     // other devices' entries are not rewritten
+        val web = f["web"] as Map<*, *>
+        assertEquals(790L, web["activeSeconds"]); assertEquals(13L, web["minutes"]); assertEquals(7L, web["pages"]); assertEquals(1L, web["blocked"])
+        // filterCheck created the doc but some base fields are missing: only those are added
+        val partial = Web22Plan.mergeFields(day, "1Ryan", setOf("flags", "devices", "summary", "metrics", "studentId"), emptyMap(), "AT", "NOW", "UPD")
+        Web22Plan.Doc.NEVER_AFTER_CREATE.forEach { assertFalse(it, partial.containsKey(it)) }
+        assertFalse(partial.containsKey("studentId")); assertTrue(partial.containsKey("title")); assertTrue(partial.containsKey("v"))
+        // offline: only this device's entry + web.date
+        val off = Web22Plan.offlineFields(day, "UPD")
+        assertEquals(setOf("visits", "web"), off.keys); assertEquals(mapOf("date" to "2026-11-28"), off["web"])
+    }
+
+    @Test fun zoneFallsBackToPhoenix() {
+        assertEquals("America/New_York", Web22Plan.zone("America/New_York").id)
+        assertEquals("America/Phoenix", Web22Plan.zone(null).id)
+        assertEquals("America/Phoenix", Web22Plan.zone("Not/AZone").id)
+    }
+
+    @Test fun filterCheckResponses() {
+        assertEquals(Web22Plan.OK, Web22Plan.filterResult(200))
+        assertEquals(Web22Plan.OK, Web22Plan.filterResult(204))
+        assertEquals(Web22Plan.RETRY_AUTH, Web22Plan.filterResult(401))
+        assertEquals(Web22Plan.ERROR, Web22Plan.filterResult(429))
+        assertEquals(Web22Plan.ERROR, Web22Plan.filterResult(500))
+        assertEquals(Web22Plan.ERROR, Web22Plan.filterResult(0))     // network
+        assertEquals(Web22Plan.DENIED, Web22Plan.filterResult(400))
+        assertEquals(Web22Plan.DENIED, Web22Plan.filterResult(403))
+        assertEquals(Web22Plan.DENIED, Web22Plan.filterResult(404))
+    }
+
+    @Test fun installedAppsCarryVersions() {
+        assertEquals(mapOf("package" to "org.ed22.web22", "label" to "22 Web", "versionCode" to 4L, "versionName" to "1.2.4"),
+            InstalledAppPlan.entry("org.ed22.web22", "22 Web", 4L, "1.2.4"))
+        assertEquals("", InstalledAppPlan.entry("x.y", "X", -1L, null)["versionName"])
     }
 
     @Test fun onlyTheCurrentChildOrOneUsedThatDay() {
@@ -94,11 +140,16 @@ class Web22PlanTest {
     @Test fun filterCheckIsForwardedWithKioskStudentAndDevice() {
         val body = JSONObject().put("schema", "org.ed22.22web.filter-check/1").put("event", JSONObject().put("score", 0.93))
             .put("device", JSONObject().put("deviceId", "22web-abc").put("studentId", JSONObject.NULL).put("app", "22Web").put("platform", "android"))
-        val (out, why) = Web22Plan.filterBody(body.toString(), "k1", "dev-doc-9")
+        val (out, why) = Web22Plan.filterBody(body.toString(), "k1", "exp_1Ryan_dev9")
         assertEquals("", why)
         val o = JSONObject(out!!)
-        assertEquals("k1", o.getJSONObject("device").getString("studentId"))
-        assertEquals("dev-doc-9", o.getJSONObject("device").getString("deviceId"))
+        assertEquals("k1", o.getJSONObject("device").getString("studentId"))   // missing -> active child
+        assertEquals("exp_1Ryan_dev9", o.getJSONObject("device").getString("deviceId"))
+        // stamped by 22 Web when the image was seen: kept even if the active child changed since
+        body.getJSONObject("device").put("studentId", "k2").put("installId", "i-123")
+        val kept = JSONObject(Web22Plan.filterBody(body.toString(), "k1", "exp_1Ryan_dev9").first!!).getJSONObject("device")
+        assertEquals("k2", kept.getString("studentId")); assertEquals("i-123", kept.getString("installId"))
+        body.getJSONObject("device").put("studentId", JSONObject.NULL)
         assertEquals("22Web", o.getJSONObject("device").getString("app"))   // rest unchanged
         assertEquals(0.93, o.getJSONObject("event").getDouble("score"), 0.0)
         assertTrue(JSONObject(Web22Plan.filterBody(body.toString(), null, "d").first!!).getJSONObject("device").isNull("studentId"))
@@ -107,6 +158,6 @@ class Web22PlanTest {
         assertEquals(Web22Plan.WHY_TOO_LARGE, Web22Plan.filterBody("x".repeat(Web22Plan.MAX_FILTER_CHARS + 1), "k1", "d").second)
         val h = Web22Plan.filterHeaders("JWT", "android-id")
         assertEquals("Bearer JWT", h["Authorization"]); assertEquals("android-id", h["X-Ed22-Device"]); assertEquals("application/json", h["Content-Type"])
-        assertEquals("https://us.ed22.org/mobile/filterCheck", Web22Plan.FILTER_URL)
+        assertEquals("https://us.ed22.org/project/mobile/cloud/filterCheck", Web22Plan.FILTER_URL)
     }
 }

@@ -172,19 +172,28 @@ upload screenshots at all.
 | Method | In | Out |
 | --- | --- | --- |
 | `status` | | `{signedIn, studentId}`: the child using the tablet (`""` = parent mode or signed out) |
-| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: <activity v1 JSON, at as ISO-8601>}` | `{result: ok\|queued\|denied\|error, reason}` |
-| `filterCheck` | `{body: <filter-check/1 JSON>}` | `{result: ok\|error\|denied, status}`: POSTed to `https://us.ed22.org/mobile/filterCheck` with `Authorization: Bearer <this account's Firebase ID token>` and `X-Ed22-Device: <device id>` (the pair explorerAuth gets); `device.studentId` = active child (null if none), `device.deviceId` = device doc id; rest unchanged. 2xx = `ok`; anything else 22 Web retries. Non-filter-check bodies are `denied`. |
-| `siteToken` | | `{token, uid}`: an explorerAuth custom token (`/project/mobile/cloud/explorerAuth`) so ed22.org pages in 22 Web sign in as this account; empty when signed out. Never logged. |
+| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: <22 Web activity-v1 day JSON>}` | `{result: ok\|queued\|denied\|error, reason}` |
+| `filterCheck` | `{body: <filter-check/1 JSON>}` | `{result: ok\|error\|denied, status}` |
+| `siteToken` | | `{token, uid}`: explorerAuth custom token so ed22.org pages in 22 Web sign in as this account. Never logged. |
 
 - **Who may call:** every call is refused (`SecurityException`) unless the calling uid is `org.ed22.web22` signed with
   the 22 Web certificate `a6062fd8…a93e` (`Web22Plan.CERTS`). 22 Web checks the other way too (provider owned by
   `org.ed22.kiosk` with the Little Explorer release certificate).
-- **putDay** writes `students/{studentId}/team/portfolio/activity/22web:browse:{date}` (Firestore SDK, as the signed-in
-  account) in the same shape 22 Web desktop uses. `studentId` must be the active child or one counted in screen time on
-  that day; the date must be within 15 days. `studentId`, `by` (this account), `kind`, `byRole`, `source.addon`,
-  `dedupeKey` and `web.date` are set by the kiosk. `ok` = written; `queued` = in Firestore's offline queue (sent when
-  online); `denied` = bad input / not this child / permission denied (22 Web does not retry); `error` = signed out or
-  write failed (22 Web keeps it queued and retries). studentId only.
+- **putDay → one doc per child per day**, `students/{studentId}/team/portfolio/activity/22web:{YYYY-MM-DD}` (date in the
+  tablet's zone, `status.timeZone`, else America/Phoenix). `studentId` must be the active child or one counted in screen
+  time that day; date within 15 days. In a transaction: if base fields are missing (the doc doesn't exist yet, or was
+  created offline), the missing ones are added (`Web22Plan.base`); then the kiosk merges only `visits.{deviceId}` (this
+  device's day: `{platform, activeSeconds, minutes, pageViews, blocked, sites, pages, updatedAt}`) and `web` totals
+  (`{date, minutes, pages, blocked, activeSeconds}` over all devices). It never writes `flags`, `summary`, `metrics` or
+  `devices` once the doc exists (Little Explorer's filterCheck owns them). Offline: only `visits.{deviceId}` +
+  `web.date` are merged and queued. Field names live in `Web22Plan.Doc`.
+- **filterCheck** POSTs the filter-check/1 body to `https://us.ed22.org/project/mobile/cloud/filterCheck` with
+  `Content-Type: application/json`, `Authorization: Bearer <this account's Firebase ID token>` and `X-Ed22-Device:
+  <raw Prefs.deviceId>` (the explorerDevice claim). `device.studentId` is kept as 22 Web stamped it at detection
+  (filled with the active child only if missing); `device.deviceId` = device doc id (`exp_<uid>_<id>`); `device.installId`
+  and `logSeq` pass through. 2xx = `ok` (stored, duplicate, full, or no active student); 401 = token refreshed and
+  retried once, then `error`; 429 / 5xx / network = `error` (22 Web retries with backoff); other 4xx = `denied` (dropped).
+- `status.installedApps` entries carry `versionCode` and `versionName`.
 
 ### Installing other apps
 

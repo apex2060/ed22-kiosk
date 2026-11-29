@@ -751,7 +751,7 @@ object DeviceSync {
 
     fun installedApps(ctx: Context): List<Pair<String, String>> = launcherApps(ctx).map { it.pkg to it.label }
 
-    class LauncherApp(val pkg: String, val label: String, val versionCode: Long, val info: ResolveInfo)
+    class LauncherApp(val pkg: String, val label: String, val versionCode: Long, val info: ResolveInfo, val versionName: String = "")
 
     private fun launcherApps(ctx: Context): List<LauncherApp> {
         val pm = ctx.packageManager
@@ -761,8 +761,9 @@ object DeviceSync {
             .distinctBy { it.activityInfo.packageName }
             .map { ri ->
                 val pkg = ri.activityInfo.packageName
-                val vc = runCatching { PackageInfoCompat.getLongVersionCode(pm.getPackageInfo(pkg, 0)) }.getOrDefault(-1L)
-                LauncherApp(pkg, ri.loadLabel(pm).toString(), vc, ri)
+                val pi = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull()
+                val vc = pi?.let { PackageInfoCompat.getLongVersionCode(it) } ?: -1L
+                LauncherApp(pkg, ri.loadLabel(pm).toString(), vc, ri, pi?.versionName.orEmpty())
             }
             .sortedBy { it.label.lowercase() }
     }
@@ -852,8 +853,8 @@ object DeviceSync {
 
     private fun appsHash(apps: List<LauncherApp>): String {
         val md = MessageDigest.getInstance("SHA-256")
-        md.update("v2-noicon\n".toByteArray())  // changed format: forces one rewrite on upgrade
-        apps.sortedBy { it.pkg }.forEach { md.update("${it.pkg}\u0000${it.versionCode}\u0000${it.label}\n".toByteArray()) }
+        md.update("v3-version\n".toByteArray())  // changed format (versionCode/versionName added): forces one rewrite on upgrade
+        apps.sortedBy { it.pkg }.forEach { md.update("${it.pkg}\u0000${it.versionCode}\u0000${it.versionName}\u0000${it.label}\n".toByteArray()) }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -873,7 +874,7 @@ object DeviceSync {
         val p = prefs(ctx)
         val sendApps = p.getString(KEY_APPS_HASH, null) != hash
         if (sendApps) {
-            fields["status.installedApps"] = apps.map { app -> mapOf("package" to app.pkg, "label" to app.label) }
+            fields["status.installedApps"] = apps.map { app -> InstalledAppPlan.entry(app.pkg, app.label, app.versionCode, app.versionName) }
             Log.i(TAG, "Writing status.installedApps: ${apps.size} apps")
         }
         val usage = AppUsage.usageMap(ctx)
