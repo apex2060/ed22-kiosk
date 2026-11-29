@@ -47,19 +47,12 @@ object AppInstall {
         ?: JSONObject().put("id", "").put("at", 0).put("phase", "").put("ok", false).put("why", "")
             .put("package", "").put("versionCode", JSONObject.NULL).put("source", "")
 
-    /** kiosk.apps.install(): parent view only, not on a House of Learning device. */
-    fun startFromPage(ctx: Context, args: JSONObject): JSONObject {
-        val c = ctx.applicationContext
-        val now = System.currentTimeMillis()
-        val pkg = args.optString("package")
-        val gate = when {
-            HolDevice.on(c) -> AppInstallPlan.WHY_HOL
-            Prefs.activeStudentId(c) != null -> AppInstallPlan.WHY_NOT_PARENT
-            else -> ""
-        }
-        if (gate.isNotEmpty()) return AppInstallPlan.fail(now.toString(), now, gate, pkg, null, SOURCE_PAGE).toJson()
-        return start(c, args, now.toString(), SOURCE_PAGE).toJson()
-    }
+    /**
+     * kiosk.install(url, opts) / kiosk.apps.install(opts) from an ed22.org page (the bridge's origin check). No PIN or
+     * parent-view gate: Ed22 handles approval before the page asks.
+     */
+    fun startFromPage(ctx: Context, args: JSONObject): JSONObject =
+        start(ctx.applicationContext, args, System.currentTimeMillis().toString(), SOURCE_PAGE).toJson()
 
     /** policy.command installApp (already checked fresh and run-once by RemoteCommands.decide). */
     fun onCommand(ctx: Context, cmd: JSONObject, id: String): AppInstallPlan.State = start(ctx.applicationContext, cmd, id, SOURCE_REMOTE)
@@ -92,7 +85,7 @@ object AppInstall {
         var s = start
         fun step(next: AppInstallPlan.State) { s = next; update(c, next) }
         fun fail(why: String) { step(s.copy(at = System.currentTimeMillis(), phase = AppInstallPlan.Phase.FAILED, ok = false, why = why)); done(c, s) }
-        val apk = File(c.cacheDir, "install-${req.pkg}.apk")
+        val apk = File(c.cacheDir, "install-${s.id}.apk")
         val sha = try {
             Updater.download(URL(req.url), apk)
         } catch (e: IllegalArgumentException) {
@@ -101,12 +94,13 @@ object AppInstall {
             apk.delete(); return fail(AppInstallPlan.WHY_DOWNLOAD)
         }
         step(s.copy(at = System.currentTimeMillis(), phase = AppInstallPlan.Phase.VERIFY))
-        val info = if (sha == req.sha256) archiveInfo(c, apk) else null
+        val info = if (req.sha256.isEmpty() || sha == req.sha256) archiveInfo(c, apk) else null
         val apkCode = info?.let { versionCode(it) } ?: 0L
-        val installed = installedVersionCode(c, req.pkg)
+        val installed = info?.packageName?.let { installedVersionCode(c, it) }
         val why = AppInstallPlan.checkApk(req, sha, info?.packageName, apkCode, info?.let { certs(it) }.orEmpty(), installed)
         if (why.isNotEmpty()) { apk.delete(); return fail(why) }
-        s = s.copy(versionCode = apkCode)
+        s = s.copy(pkg = info!!.packageName, versionCode = apkCode)
+        val pkg = s.pkg
         if (AppInstallPlan.alreadyInstalled(apkCode, installed)) {
             apk.delete()
             step(s.copy(at = System.currentTimeMillis(), phase = AppInstallPlan.Phase.INSTALLED, ok = true, why = AppInstallPlan.WHY_ALREADY))
@@ -114,7 +108,7 @@ object AppInstall {
         }
         step(s.copy(at = System.currentTimeMillis(), phase = AppInstallPlan.Phase.INSTALL))
         try {
-            Updater.installSession(c, apk, req.pkg, Intent(c, AppInstallResultReceiver::class.java).putExtra(EXTRA_ID, s.id))
+            Updater.installSession(c, apk, pkg, Intent(c, AppInstallResultReceiver::class.java).putExtra(EXTRA_ID, s.id))
         } catch (e: Exception) {
             fail(AppInstallPlan.WHY_INSTALL_FAILED)
         }

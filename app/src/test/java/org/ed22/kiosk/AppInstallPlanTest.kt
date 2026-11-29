@@ -70,6 +70,23 @@ class AppInstallPlanTest {
         assertEquals("", AppInstallPlan.checkApk(open, sha, "com.example.app", 1, setOf(webCert), null))
     }
 
+    @Test fun urlOnlyRequestChecksOnlyWhatIsGiven() {
+        val (r, why) = AppInstallPlan.parse(JSONObject().put("url", "https://example.org/a.apk"))
+        assertEquals("", why)
+        assertEquals("", r!!.sha256); assertEquals("", r.pkg)
+        // any sha256 / package passes; pinned certs and protected apps still apply
+        assertEquals("", AppInstallPlan.checkApk(r, other, "com.example.app", 1, emptySet(), null))
+        assertEquals(AppInstallPlan.WHY_PROTECTED, AppInstallPlan.checkApk(r, other, "com.apex2060.softphone", 1, emptySet(), null))
+        assertEquals(AppInstallPlan.WHY_PROTECTED, AppInstallPlan.checkApk(r, other, "org.ed22.kiosk", 999, emptySet(), null))
+        assertEquals(AppInstallPlan.WHY_CERT_MISMATCH, AppInstallPlan.checkApk(r, other, "org.ed22.web22", 3, setOf(other), null))
+        assertEquals("", AppInstallPlan.checkApk(r, other, "org.ed22.web22", 3, setOf(webCert), null))
+        assertEquals(AppInstallPlan.WHY_DOWNGRADE, AppInstallPlan.checkApk(r, other, "org.ed22.web22", 2, setOf(webCert), 3))
+        assertEquals(AppInstallPlan.WHY_NOT_APK, AppInstallPlan.checkApk(r, other, null, 0, emptySet(), null))
+        // only sha256 given
+        val shaOnly = AppInstallPlan.parse(JSONObject().put("url", "https://example.org/a.apk").put("sha256", sha)).first!!
+        assertEquals(AppInstallPlan.WHY_SHA_MISMATCH, AppInstallPlan.checkApk(shaOnly, other, "com.example.app", 1, emptySet(), null))
+    }
+
     @Test fun phasesBusyAndStale() {
         val r = AppInstallPlan.parse(req()).first!!
         val s = AppInstallPlan.start(r, "42", now, "remote")

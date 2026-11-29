@@ -301,7 +301,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
                 DeviceSync.launch(activity, args.optString("package"))
                 call.ok()
             }
-            // Parent view only (no active child) and not on a House of Learning device; resolves the {id, at, phase, ok, why, …} payload.
+            // Any trusted ed22.org page (Ed22 does approval); resolves the {id, at, phase, ok, why, …} payload.
             "appsInstall" -> call.ok(AppInstall.startFromPage(activity, args))
             "appsInstallStatus" -> call.ok(AppInstall.statusJson(activity))
             "playOpen" -> call.ok(PlaySetup.open(activity, (args.opt("minutes") as? Number)?.toInt()))

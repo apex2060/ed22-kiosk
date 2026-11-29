@@ -5,8 +5,9 @@ import org.json.JSONObject
 /**
  * Installing another app from an https APK link (pure rules, JVM-tested; stored by [Prefs], run by [AppInstall]).
  *
- * Started by `policy.command` `{id: '<epoch ms>', type: 'installApp', url, sha256, package, versionCode?, certSha256?}` or by
- * `kiosk.apps.install({url, sha256, package, versionCode?, certSha256?})` (parent view only). One install at a time.
+ * Started by `policy.command` `{id: '<epoch ms>', type: 'installApp', url, sha256?, package?, versionCode?, certSha256?}` or by
+ * `kiosk.install(url, {sha256?, package?, versionCode?, certSha256?})` from an ed22.org page. Approval and authentication
+ * happen on the Ed22 side; the kiosk only checks what it is given (plus the protected apps and pinned certs). One at a time.
  * Phases: download -> verify -> install -> installed, or failed at any step. The installed app then appears in
  * `status.installedApps`; allowing it for children stays with /me (policy.allowedApps), the kiosk never writes policy.
  */
@@ -39,8 +40,6 @@ object AppInstallPlan {
     const val WHY_PROTECTED = "This app can't be installed or changed this way"
     const val WHY_NOT_OWNER = "Silent install needs Little Explorer to be device owner"
     const val WHY_BUSY = "Another install is still running"
-    const val WHY_NOT_PARENT = "Switch to the parent view to install apps"
-    const val WHY_HOL = "Not available on a House of Learning device"
     const val WHY_DOWNLOAD = "Could not download the APK"
     const val WHY_TOO_LARGE = "The APK is larger than 200 MB"
     const val WHY_SHA_MISMATCH = "The download's SHA-256 did not match"
@@ -66,6 +65,7 @@ object AppInstallPlan {
 
     val TERMINAL = setOf(Phase.INSTALLED, Phase.FAILED)
 
+    /** [sha256] / [pkg] empty = not given (then not checked; the package comes from the APK). */
     data class Request(val url: String, val sha256: String, val pkg: String, val versionCode: Long?, val certSha256: String?)
 
     /** Stored flow and the helper / event / status payload. [versionCode] is the APK's once known (else the requested one). */
@@ -101,13 +101,13 @@ object AppInstallPlan {
     fun parse(o: JSONObject?): Pair<Request?, String> {
         if (o == null) return null to WHY_BAD_PACKAGE
         val pkg = str(o, "package")
-        if (!PKG.matches(pkg) || pkg.length > 200) return null to WHY_BAD_PACKAGE
+        if (pkg.isNotEmpty() && (!PKG.matches(pkg) || pkg.length > 200)) return null to WHY_BAD_PACKAGE
         if (pkg in PROTECTED) return null to WHY_PROTECTED
         val url = str(o, "url")
         val u = runCatching { java.net.URI(url) }.getOrNull()
         if (u == null || !u.scheme.equals("https", true) || u.host.isNullOrBlank()) return null to WHY_BAD_URL
         val sha = str(o, "sha256").lowercase()
-        if (!HEX64.matches(sha)) return null to WHY_BAD_SHA
+        if (sha.isNotEmpty() && !HEX64.matches(sha)) return null to WHY_BAD_SHA
         val vcRaw = o.opt("versionCode")?.takeUnless { it == JSONObject.NULL }
         val vc: Long? = when (vcRaw) {
             null -> null
@@ -141,9 +141,9 @@ object AppInstallPlan {
         apkCerts: Set<String>,
         installedVersionCode: Long?,
     ): String {
-        if (actualSha256.lowercase() != r.sha256) return WHY_SHA_MISMATCH
+        if (r.sha256.isNotEmpty() && actualSha256.lowercase() != r.sha256) return WHY_SHA_MISMATCH
         if (apkPackage == null) return WHY_NOT_APK
-        if (apkPackage != r.pkg) return WHY_PACKAGE_MISMATCH
+        if (r.pkg.isNotEmpty() && apkPackage != r.pkg) return WHY_PACKAGE_MISMATCH
         if (apkPackage in PROTECTED) return WHY_PROTECTED
         if (r.versionCode != null && apkVersionCode != r.versionCode) return WHY_VERSION_MISMATCH
         val certs = apkCerts.map(::normCert).toSet()
