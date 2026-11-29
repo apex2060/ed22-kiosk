@@ -45,6 +45,8 @@
 
     <!-- kiosk.apps.list() and the device doc's status.installedApps list launchable apps. -->
     <queries>
+        <!-- 22 Web (Web22Provider checks its signing certificate). -->
+        <package android:name="org.ed22.web22" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -130,6 +132,12 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/shot_service" />
         </service>
+
+        <!-- 22 Web bridge: child, history hand-off, ed22.org token. Callers are checked in code (org.ed22.web22 + pinned cert). -->
+        <provider
+            android:name=".Web22Provider"
+            android:authorities="org.ed22.kiosk.web22"
+            android:exported="true" />
 
         <receiver
             android:name=".KioskAdminReceiver"

@@ -164,6 +164,37 @@ connected). Granting `WRITE_SECURE_SETTINGS` during install (Option B, step 5) s
 `tryGrant()` turn the service on without Settings. In House of Learning mode the tablet does not
 upload screenshots at all.
 
+### 22 Web bridge
+
+22 Web for Android (`org.ed22.web22`) has no sign-in of its own. It uses this kiosk's session through
+`Web22Provider` (`content://org.ed22.kiosk.web22`, `ContentProvider.call()` only):
+
+| Method | In | Out |
+| --- | --- | --- |
+| `status` | | `{signedIn, studentId}`: the child using the tablet (`""` = parent mode or signed out) |
+| `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: <22 Web activity-v1 day JSON>}` | `{result: ok\|queued\|denied\|error, reason}` |
+| `filterCheck` | `{body: <filter-check/1 JSON>}` | `{result: ok\|error\|denied, status}` |
+| `siteToken` | | `{token, uid}`: explorerAuth custom token so ed22.org pages in 22 Web sign in as this account. Never logged. |
+
+- **Who may call:** every call is refused (`SecurityException`) unless the calling uid is `org.ed22.web22` signed with
+  the 22 Web certificate `a6062fd8…a93e` (`Web22Plan.CERTS`). 22 Web checks the other way too (provider owned by
+  `org.ed22.kiosk` with the Little Explorer release certificate).
+- **putDay → one doc per child per day**, `students/{studentId}/team/portfolio/activity/22web:{YYYY-MM-DD}` (date in the
+  tablet's zone, `status.timeZone`, else America/Phoenix). `studentId` must be the active child or one counted in screen
+  time that day; date within 15 days. In a transaction: if base fields are missing (the doc doesn't exist yet, or was
+  created offline), the missing ones are added (`Web22Plan.base`); then the kiosk merges only `visits.{deviceId}` (this
+  device's day: `{platform, activeSeconds, minutes, pageViews, blocked, sites, pages, updatedAt}`) and `web` totals
+  (`{date, minutes, pages, blocked, activeSeconds}` over all devices). It never writes `flags`, `summary`, `metrics` or
+  `devices` once the doc exists (Little Explorer's filterCheck owns them). Offline: only `visits.{deviceId}` +
+  `web.date` are merged and queued. Field names live in `Web22Plan.Doc`.
+- **filterCheck** POSTs the filter-check/1 body to `https://us.ed22.org/project/mobile/cloud/filterCheck` with
+  `Content-Type: application/json`, `Authorization: Bearer <this account's Firebase ID token>` and `X-Ed22-Device:
+  <raw Prefs.deviceId>` (the explorerDevice claim). `device.studentId` is kept as 22 Web stamped it at detection
+  (filled with the active child only if missing); `device.deviceId` = device doc id (`exp_<uid>_<id>`); `device.installId`
+  and `logSeq` pass through. 2xx = `ok` (stored, duplicate, full, or no active student); 401 = token refreshed and
+  retried once, then `error`; 429 / 5xx / network = `error` (22 Web retries with backoff); other 4xx = `denied` (dropped).
+- `status.installedApps` entries carry `versionCode` and `versionName`.
+
 ### Installing other apps
 
 Little Explorer can install another app from an https APK link, silently, as device owner, with the same
