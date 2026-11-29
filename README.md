@@ -173,6 +173,7 @@ upload screenshots at all.
 | --- | --- | --- |
 | `status` | | `{signedIn, studentId}`: the child using the tablet (`""` = parent mode or signed out) |
 | `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: <activity v1 JSON, at as ISO-8601>}` | `{result: ok\|queued\|denied\|error, reason}` |
+| `filterCheck` | `{body: <filter-check/1 JSON>}` | `{result: ok\|error\|denied, status}`: POSTed to `https://us.ed22.org/mobile/filterCheck` with `Authorization: Bearer <this account's Firebase ID token>` and `X-Ed22-Device: <device id>` (the pair explorerAuth gets); `device.studentId` = active child (null if none), `device.deviceId` = device doc id; rest unchanged. 2xx = `ok`; anything else 22 Web retries. Non-filter-check bodies are `denied`. |
 | `siteToken` | | `{token, uid}`: an explorerAuth custom token (`/project/mobile/cloud/explorerAuth`) so ed22.org pages in 22 Web sign in as this account; empty when signed out. Never logged. |
 
 - **Who may call:** every call is refused (`SecurityException`) unless the calling uid is `org.ed22.web22` signed with

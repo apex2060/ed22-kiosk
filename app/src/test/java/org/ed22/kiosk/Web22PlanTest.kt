@@ -90,4 +90,23 @@ class Web22PlanTest {
         assertEquals(Web22Plan.WHY_TOO_LARGE, check(json = "x".repeat(Web22Plan.MAX_DOC_CHARS + 1)).second)
         assertNull(check(sid = "k2").first)
     }
+
+    @Test fun filterCheckIsForwardedWithKioskStudentAndDevice() {
+        val body = JSONObject().put("schema", "org.ed22.22web.filter-check/1").put("event", JSONObject().put("score", 0.93))
+            .put("device", JSONObject().put("deviceId", "22web-abc").put("studentId", JSONObject.NULL).put("app", "22Web").put("platform", "android"))
+        val (out, why) = Web22Plan.filterBody(body.toString(), "k1", "dev-doc-9")
+        assertEquals("", why)
+        val o = JSONObject(out!!)
+        assertEquals("k1", o.getJSONObject("device").getString("studentId"))
+        assertEquals("dev-doc-9", o.getJSONObject("device").getString("deviceId"))
+        assertEquals("22Web", o.getJSONObject("device").getString("app"))   // rest unchanged
+        assertEquals(0.93, o.getJSONObject("event").getDouble("score"), 0.0)
+        assertTrue(JSONObject(Web22Plan.filterBody(body.toString(), null, "d").first!!).getJSONObject("device").isNull("studentId"))
+        assertEquals(Web22Plan.WHY_BAD_DOC, Web22Plan.filterBody(JSONObject().put("schema", "other").toString(), "k1", "d").second)
+        assertEquals(Web22Plan.WHY_BAD_DOC, Web22Plan.filterBody("nope", "k1", "d").second)
+        assertEquals(Web22Plan.WHY_TOO_LARGE, Web22Plan.filterBody("x".repeat(Web22Plan.MAX_FILTER_CHARS + 1), "k1", "d").second)
+        val h = Web22Plan.filterHeaders("JWT", "android-id")
+        assertEquals("Bearer JWT", h["Authorization"]); assertEquals("android-id", h["X-Ed22-Device"]); assertEquals("application/json", h["Content-Type"])
+        assertEquals("https://us.ed22.org/mobile/filterCheck", Web22Plan.FILTER_URL)
+    }
 }

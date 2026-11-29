@@ -24,6 +24,12 @@ object Web22Plan {
     const val M_STATUS = "status"
     const val M_PUT_DAY = "putDay"
     const val M_SITE_TOKEN = "siteToken"
+    const val M_FILTER_CHECK = "filterCheck"
+
+    /** 22 Web's image-filter report (metadata only, never pixels), forwarded unchanged except device.studentId / deviceId. */
+    const val FILTER_URL = "https://us.ed22.org/mobile/filterCheck"
+    const val FILTER_SCHEMA = "org.ed22.22web.filter-check/1"
+    const val MAX_FILTER_CHARS = 64_000
 
     // putDay `result`: ok = written, queued = in Firestore's offline queue, denied = never retry, error = retry later.
     const val OK = "ok"
@@ -86,6 +92,26 @@ object Web22Plan {
         fields["web"] = webMap
         return Day(path(sid, d), fields, atMs) to ""
     }
+
+    /**
+     * The filter-check/1 body to POST: 22 Web's body with device.studentId = the active child (null = none) and
+     * device.deviceId = this kiosk's device doc id. Anything that is not a filter-check/1 body is refused, so the
+     * bridge can't be used to POST other things. Returns (body, "") or (null, why).
+     */
+    fun filterBody(raw: String?, activeStudentId: String?, deviceDocId: String?): Pair<String?, String> {
+        val text = raw.orEmpty()
+        if (text.length > MAX_FILTER_CHARS) return null to WHY_TOO_LARGE
+        val o = runCatching { JSONObject(text) }.getOrNull() ?: return null to WHY_BAD_DOC
+        if (o.optString("schema") != FILTER_SCHEMA) return null to WHY_BAD_DOC
+        val device = o.optJSONObject("device") ?: JSONObject().also { o.put("device", it) }
+        device.put("studentId", activeStudentId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        device.put("deviceId", deviceDocId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+        return o.toString() to ""
+    }
+
+    /** Headers for the filterCheck POST: the kiosk's Firebase ID token (same JWT it uses for explorerAuth) + its device id. */
+    fun filterHeaders(jwt: String, deviceId: String): Map<String, String> = linkedMapOf(
+        "Content-Type" to "application/json", "Authorization" to "Bearer $jwt", "X-Ed22-Device" to deviceId)
 
     fun resultFor(why: String): String = if (why == WHY_NOT_SIGNED_IN) ERROR else DENIED
 

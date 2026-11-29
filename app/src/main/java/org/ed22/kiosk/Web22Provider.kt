@@ -29,6 +29,8 @@ import java.util.concurrent.TimeoutException
  *  - `putDay`    {studentId, date, doc} -> {result: ok|queued|denied|error, reason}
  *                writes students/{studentId}/team/portfolio/activity/22web:browse:{date} as this kiosk's account
  *  - `siteToken` -> {token, uid}  an explorerAuth custom token for ed22.org pages in 22 Web (never logged)
+ *  - `filterCheck` {body} -> {result: ok|error|denied, status}  POSTs 22 Web's filter-check/1 report to
+ *                [Web22Plan.FILTER_URL] with this kiosk's JWT; 2xx = ok, anything else 22 Web retries
  * Every call is refused unless the calling uid is org.ed22.web22 signed with [Web22Plan.CERTS].
  * No logging beyond what the kiosk already reports.
  */
@@ -51,6 +53,7 @@ class Web22Provider : ContentProvider() {
                 Web22Plan.M_STATUS -> status(ctx)
                 Web22Plan.M_PUT_DAY -> putDay(ctx, extras ?: Bundle())
                 Web22Plan.M_SITE_TOKEN -> siteToken(ctx)
+                Web22Plan.M_FILTER_CHECK -> filterCheck(ctx, extras ?: Bundle())
                 else -> null
             }
         } finally {
@@ -85,10 +88,34 @@ class Web22Provider : ContentProvider() {
         }
     }
 
+    private fun jwt(): String? {
+        val user = FirebaseAuth.getInstance().currentUser ?: return null
+        return runCatching { Tasks.await(user.getIdToken(false), 20, TimeUnit.SECONDS).token }.getOrNull()
+    }
+
+    private fun filterCheck(ctx: Context, b: Bundle): Bundle {
+        val (body, why) = Web22Plan.filterBody(b.getString("body"), Prefs.activeStudentId(ctx), DeviceSync.deviceDocId(ctx))
+        if (body == null) return answer(Web22Plan.DENIED, why).apply { putInt("status", 0) }
+        val jwt = jwt() ?: return answer(Web22Plan.ERROR, Web22Plan.WHY_NOT_SIGNED_IN).apply { putInt("status", 0) }
+        return try {
+            val c = URL(Web22Plan.FILTER_URL).openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "POST"; c.connectTimeout = 15_000; c.readTimeout = 30_000; c.doOutput = true
+                Web22Plan.filterHeaders(jwt, Prefs.deviceId(ctx)).forEach { (k, v) -> c.setRequestProperty(k, v) }
+                c.outputStream.use { it.write(body.toByteArray()) }
+                val code = c.responseCode
+                (if (code >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() }
+                answer(if (code in 200..299) Web22Plan.OK else Web22Plan.ERROR, "http_$code").apply { putInt("status", code) }
+            } finally { c.disconnect() }
+        } catch (e: Exception) {
+            answer(Web22Plan.ERROR, "network").apply { putInt("status", 0) }
+        }
+    }
+
     private fun siteToken(ctx: Context): Bundle {
         val user = FirebaseAuth.getInstance().currentUser ?: return Bundle()
         return try {
-            val jwt = Tasks.await(user.getIdToken(false), 20, TimeUnit.SECONDS).token ?: return Bundle()
+            val jwt = jwt() ?: return Bundle()
             val c = URL(EXPLORER_AUTH_URL).openConnection() as HttpURLConnection
             try {
                 c.requestMethod = "POST"; c.connectTimeout = 15_000; c.readTimeout = 20_000; c.doOutput = true
