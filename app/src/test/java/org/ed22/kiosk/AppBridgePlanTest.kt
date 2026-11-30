@@ -81,7 +81,7 @@ class AppBridgePlanTest {
     @Test fun newDocGetsBaseFieldsAndEveryWriteRollsAllInstalls() {
         val d1 = check(json = wire("phoneA", entry(3, 2, flagged = 1, install = "phoneA")))!!.first!!
         val w1 = AppBridgePlan.mergeFields(d1, "1Ryan", null, "AT1", "NOW", "UPD")!!
-        assertEquals(1L, w1["v"]); assertEquals("k1", w1["studentId"]); assertEquals("progress", w1["kind"]); assertEquals("22 Text", w1["title"])
+        assertEquals(1L, w1["v"]); assertEquals("k1", w1["studentId"]); assertEquals("progress", w1["kind"]); assertEquals("Messages", w1["title"])
         assertEquals("1Ryan", w1["by"]); assertEquals("system", w1["byRole"]); assertEquals("AT1", w1["at"])
         assertEquals("tool:app:org.ed22.text22:2026-11-29", w1["dedupeKey"])
         assertEquals(mapOf("addon" to "22text", "ref" to mapOf("date" to "2026-11-29", "toolId" to "app:org.ed22.text22")), w1["source"])
