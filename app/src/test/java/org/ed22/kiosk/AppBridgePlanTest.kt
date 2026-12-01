@@ -3,6 +3,7 @@ package org.ed22.kiosk
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,6 +48,63 @@ class AppBridgePlanTest {
         assertNull(AppBridgePlan.callerTool(listOf("org.ed22.text22"), { setOf(cert) }, listOf(text.copy(certs = emptySet()))))
         assertTrue(AppBridgePlan.pinnedCerts(listOf(text.copy(certs = emptySet()))).isEmpty())
         assertEquals(mapOf("org.ed22.text22" to setOf(cert)), AppBridgePlan.pinnedCerts(tools))
+    }
+
+    // --- verifyParentPin: callers trusted by Ed22 signing key only, no per-package entry ---
+
+    private val tvCert = "731057fb90a1b68fd1a59e3ad2851d59d1c8bf8802602d40370ccca43ea34737"
+
+    @Test fun ed22KeyCallersAreTrustedWithoutAListing() {
+        // TV Remote is not in TOOLS, yet its Ed22 key is trusted for the key-only method
+        assertNull(AppBridgePlan.callerTool(listOf("org.ed22.tvremote"), { setOf(tvCert) }, tools))
+        assertTrue(AppBridgePlan.callerTrusted(listOf("org.ed22.tvremote"), { setOf(tvCert) }))
+        assertTrue(AppBridgePlan.callerTrusted(listOf("org.ed22.anything.new"), { setOf(tvCert.uppercase()) })) // any package, case-insensitive
+        // the real release keys: Little Explorer, 22 Web, 22 Text, TV Remote
+        for (c in listOf("20b1728dc8261dc160f421cb4f22ccc618f507689b8c455cdfd87d80152ec549",
+            "a6062fd8ae6382738860ee5ebf87262131ed68f18a65efba12a6a5e00a49a93e",
+            "1f2cdf9bd14d4e3a0c72521f13d9b4d2d64e7e09aced682987f43b1381474cda", tvCert))
+            assertTrue(c, AppBridgePlan.callerTrusted(listOf("x"), { setOf(c) }))
+        assertEquals(4, AppBridgePlan.ED22_CERTS.size)
+        assertTrue(AppBridgePlan.ED22_CERTS.all { it.matches(Regex("^[0-9a-f]{64}$")) })
+        // another key, no key, no packages: not trusted
+        assertFalse(AppBridgePlan.callerTrusted(listOf("org.ed22.tvremote"), { setOf("00".repeat(32)) }))
+        assertFalse(AppBridgePlan.callerTrusted(listOf("org.ed22.tvremote"), { emptySet() }))
+        assertFalse(AppBridgePlan.callerTrusted(emptyList(), { setOf(tvCert) }))
+        // a shared uid is trusted when one of its packages is, but each package is looked up by name from the uid, not from the caller
+        assertTrue(AppBridgePlan.callerTrusted(listOf("com.other", "org.ed22.tvremote"), { if (it == "org.ed22.tvremote") setOf(tvCert) else emptySet() }))
+    }
+
+    @Test fun perMethodRulesStayAndVerifyIsOpenToTrustedCallers() {
+        // status / putDay: only listed apps (as before), a trusted-but-unlisted app is refused
+        assertTrue(AppBridgePlan.methodAllowed("status", text, trusted = true))
+        assertTrue(AppBridgePlan.methodAllowed("putDay", text, trusted = true))
+        assertFalse(AppBridgePlan.methodAllowed("status", null, trusted = true))
+        assertFalse(AppBridgePlan.methodAllowed("putDay", null, trusted = true))
+        // verifyParentPin: any trusted caller, listed or not; never an untrusted one
+        assertTrue(AppBridgePlan.methodAllowed("verifyParentPin", null, trusted = true))
+        assertTrue(AppBridgePlan.methodAllowed("verifyParentPin", text, trusted = true))
+        assertFalse(AppBridgePlan.methodAllowed("verifyParentPin", null, trusted = false))
+        assertFalse(AppBridgePlan.methodAllowed("somethingElse", text, trusted = true))
+    }
+
+    @Test fun pinAnswerNeverCarriesThePinAndMapsEveryOutcome() {
+        val ok = PinStore.Check.OK; val wrong = PinStore.Check.WRONG; val locked = PinStore.Check.LOCKED
+        assertEquals(AppBridgePlan.PinAnswer("no_pin"), AppBridgePlan.pinAnswer(false, 0, null))
+        assertEquals(AppBridgePlan.PinAnswer("no_pin"), AppBridgePlan.pinAnswer(false, 5000, ok))
+        assertEquals(AppBridgePlan.PinAnswer("ok"), AppBridgePlan.pinAnswer(true, 0, ok))
+        assertEquals(AppBridgePlan.PinAnswer("wrong"), AppBridgePlan.pinAnswer(true, 0, wrong))
+        assertEquals(AppBridgePlan.PinAnswer("wrong"), AppBridgePlan.pinAnswer(true, 0, null))       // nothing usable typed
+        assertEquals(AppBridgePlan.PinAnswer("locked", 60_000), AppBridgePlan.pinAnswer(true, 60_000, null))
+        assertEquals(AppBridgePlan.PinAnswer("locked", 60_000), AppBridgePlan.pinAnswer(true, 60_000, ok))  // a lockout in force wins, even over a right PIN
+        assertEquals(AppBridgePlan.PinAnswer("locked", 7_000), AppBridgePlan.pinAnswer(true, 7_000, locked))
+    }
+
+    @Test fun typedPinInput() {
+        assertEquals("2468", AppBridgePlan.pinInput("2468"))
+        assertNull(AppBridgePlan.pinInput(null))
+        assertNull(AppBridgePlan.pinInput(""))
+        assertNull(AppBridgePlan.pinInput("1".repeat(AppBridgePlan.MAX_PIN_CHARS + 1)))
+        assertEquals("1".repeat(AppBridgePlan.MAX_PIN_CHARS), AppBridgePlan.pinInput("1".repeat(AppBridgePlan.MAX_PIN_CHARS)))
     }
 
     @Test fun checksStudentDateAndWire() {

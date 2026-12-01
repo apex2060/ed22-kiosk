@@ -31,6 +31,8 @@ object AppBridgePlan {
 
     const val M_STATUS = "status"
     const val M_PUT_DAY = "putDay"
+    /** Any Ed22-signed app asks "is this the parent PIN?"; answered ok/wrong/locked/no_pin only (see [pinAnswer]). */
+    const val M_VERIFY_PARENT_PIN = "verifyParentPin"
 
     const val INSTALLS = "installs"
     /** One putDay wire, in UTF-8 bytes (entry + messages; apps chunk under ~600 KB). Over = denied too_large, never retried. */
@@ -86,6 +88,63 @@ object AppBridgePlan {
             messageTtlDays = 45, // Ryan: "expire in 45 days"
         ),
     )
+
+    /**
+     * The Ed22 signing certificates (SHA-256, lowercase hex) the bridge trusts for key-only methods ([M_VERIFY_PARENT_PIN]):
+     * an app is trusted when its calling uid ([android.os.Binder.getCallingUid] -> packages -> signing certs, never a
+     * caller-supplied package name) carries one of these, with no per-package entry. Ed22 apps are NOT signed with one key
+     * (each repo has its own release key), so this is the set of Ed22 release keys. A new Ed22 app signed with an existing
+     * key needs no change here; a new key is added here once.
+     *   20b1728d…  Little Explorer (this kiosk)        a6062fd8…  22 Web (org.ed22.web22)
+     *   1f2cdf9b…  22 Text (org.ed22.text22)           731057fb…  TV Remote (org.ed22.tvremote) and other apps on the ED22_* key
+     */
+    val ED22_CERTS: Set<String> = setOf(
+        "20b1728dc8261dc160f421cb4f22ccc618f507689b8c455cdfd87d80152ec549",
+        "a6062fd8ae6382738860ee5ebf87262131ed68f18a65efba12a6a5e00a49a93e",
+        "1f2cdf9bd14d4e3a0c72521f13d9b4d2d64e7e09aced682987f43b1381474cda",
+        "731057fb90a1b68fd1a59e3ad2851d59d1c8bf8802602d40370ccca43ea34737",
+    )
+
+    /** One of the calling uid's [pkgs] is signed with an [ED22_CERTS] key. */
+    fun callerTrusted(pkgs: List<String>, certsOf: (String) -> Set<String>, trusted: Set<String> = ED22_CERTS): Boolean =
+        pkgs.any { p -> certsOf(p).any { it.lowercase() in trusted } }
+
+    /**
+     * Per-method rules. status and putDay stay for apps listed in [TOOLS] (package + their own pinned cert), as before;
+     * [M_VERIFY_PARENT_PIN] is open to any [callerTrusted] app, listed or not.
+     */
+    fun methodAllowed(method: String, tool: Tool?, trusted: Boolean): Boolean = when (method) {
+        M_STATUS, M_PUT_DAY -> tool != null
+        M_VERIFY_PARENT_PIN -> tool != null || trusted
+        else -> false
+    }
+
+    // verifyParentPin `result`
+    const val PIN_OK = "ok"
+    const val PIN_WRONG = "wrong"
+    const val PIN_LOCKED = "locked"
+    /** The kiosk has no parent PIN yet: the app uses its own fallback. */
+    const val PIN_NONE = "no_pin"
+    /** A typed PIN longer than this is wrong without being hashed. */
+    const val MAX_PIN_CHARS = 64
+
+    /** What verifyParentPin answers: the result and, when locked, how long (ms) until the next try. Never the PIN. */
+    data class PinAnswer(val result: String, val lockedForMs: Long = 0)
+
+    /**
+     * Maps the kiosk's [PinStore] outcome to the wire answer. [hasPin] false = [PIN_NONE]; a lockout in force
+     * ([lockedMs] > 0) = [PIN_LOCKED] (before looking at the typed PIN, so a locked prompt can't be probed).
+     */
+    fun pinAnswer(hasPin: Boolean, lockedMs: Long, check: PinStore.Check?): PinAnswer = when {
+        !hasPin -> PinAnswer(PIN_NONE)
+        lockedMs > 0 -> PinAnswer(PIN_LOCKED, lockedMs)
+        check == PinStore.Check.OK -> PinAnswer(PIN_OK)
+        check == PinStore.Check.LOCKED -> PinAnswer(PIN_LOCKED, lockedMs)
+        else -> PinAnswer(PIN_WRONG)
+    }
+
+    /** The typed PIN to check, or null = nothing usable (missing, empty or over [MAX_PIN_CHARS]): wrong, no strike, not hashed. */
+    fun pinInput(raw: String?): String? = raw?.takeIf { it.isNotEmpty() && it.length <= MAX_PIN_CHARS }
 
     // putDay `result` / `reason` (same strings as the 22 Web bridge)
     const val OK = Web22Plan.OK

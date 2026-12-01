@@ -174,8 +174,15 @@ upload screenshots at all.
 | `status` | | `{signedIn, studentId}`: the child using the tablet (`""` = parent mode or signed out) |
 | `putDay` | `{studentId, date: 'YYYY-MM-DD', doc: '{"at": ISO, "installId": "...", "entry": {...}, "messages": [...]}'}` | `{result: ok\|denied\|error, reason}` |
 
-- **Who may call:** refused (`SecurityException`) unless the calling uid is a listed package signed with its pinned cert.
-  22 Text's release cert (`1f2cdf9b…4cda`) is listed. Listed certs are also pinned for `kiosk.install`.
+- **Who may call:** refused (`SecurityException`) unless the calling uid (Binder, never a name the caller sends) is a listed package
+  signed with its pinned cert (22 Text's `1f2cdf9b…4cda` is listed; listed certs are also pinned for `kiosk.install`) **or** signed
+  with an Ed22 key (`AppBridgePlan.ED22_CERTS`: Little Explorer `20b1728d…`, 22 Web `a6062fd8…`, 22 Text `1f2cdf9b…`, TV Remote
+  `731057fb…`; Ed22 apps do not share one key). `status` and `putDay` stay for listed apps; `verifyParentPin` is open to any
+  Ed22-key app with no listing, so a new Ed22 app can use it with no kiosk change.
+- **`verifyParentPin`** `{pin}` -> `{result: ok|wrong|locked|no_pin, lockedForMs}`: is this the device's Parent Menu PIN (`PinStore`)?
+  The PIN is never returned, logged or stored. Same lockout as the Parent Menu, one shared budget (5 wrong in a row lock it
+  1, 2, 4, 8, max 15 min); a lockout in force answers `locked` before the typed PIN is looked at. `no_pin` = no parent PIN set yet
+  (the app falls back to its own). A missing, empty or over-64-character PIN is `wrong` without a strike.
 - **Step 1, the day row (team-visible):** `students/{studentId}/team/portfolio/activity/{docPrefix}:{date}` (22 Text:
   `22text:{date}`), one transaction (read the whole doc, set with merge). New doc: `v, studentId, kind:'progress', source,
   planId, title, subject, tags, at, by, byRole:'system', href, date`. Every write: `dedupeKey: 'tool:app:{pkg}:{date}'`,
