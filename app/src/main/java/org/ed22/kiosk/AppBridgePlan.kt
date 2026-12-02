@@ -31,7 +31,7 @@ object AppBridgePlan {
 
     const val M_STATUS = "status"
     const val M_PUT_DAY = "putDay"
-    /** Any Ed22-signed app asks "is this the parent PIN?"; answered ok/wrong/locked/no_pin only (see [pinAnswer]). */
+    /** Any Ed22-signed app asks "is this the parent PIN?"; answered ok/wrong/locked/no_pin/error only (see [ProfilePinCheck]). */
     const val M_VERIFY_PARENT_PIN = "verifyParentPin"
 
     const val INSTALLS = "installs"
@@ -123,25 +123,15 @@ object AppBridgePlan {
     const val PIN_OK = "ok"
     const val PIN_WRONG = "wrong"
     const val PIN_LOCKED = "locked"
-    /** The kiosk has no parent PIN yet: the app uses its own fallback. */
+    /** Nothing to check against (no parent signed in, no profile PIN set, or the profile can't be read): the app uses its own fallback. */
     const val PIN_NONE = "no_pin"
+    /** A parent PIN exists but couldn't be checked right now (offline, timeout): the app asks to try again, no fallback. */
+    const val PIN_ERROR = "error"
     /** A typed PIN longer than this is wrong without being hashed. */
     const val MAX_PIN_CHARS = 64
 
     /** What verifyParentPin answers: the result and, when locked, how long (ms) until the next try. Never the PIN. */
     data class PinAnswer(val result: String, val lockedForMs: Long = 0)
-
-    /**
-     * Maps the kiosk's [PinStore] outcome to the wire answer. [hasPin] false = [PIN_NONE]; a lockout in force
-     * ([lockedMs] > 0) = [PIN_LOCKED] (before looking at the typed PIN, so a locked prompt can't be probed).
-     */
-    fun pinAnswer(hasPin: Boolean, lockedMs: Long, check: PinStore.Check?): PinAnswer = when {
-        !hasPin -> PinAnswer(PIN_NONE)
-        lockedMs > 0 -> PinAnswer(PIN_LOCKED, lockedMs)
-        check == PinStore.Check.OK -> PinAnswer(PIN_OK)
-        check == PinStore.Check.LOCKED -> PinAnswer(PIN_LOCKED, lockedMs)
-        else -> PinAnswer(PIN_WRONG)
-    }
 
     /** The typed PIN to check, or null = nothing usable (missing, empty or over [MAX_PIN_CHARS]): wrong, no strike, not hashed. */
     fun pinInput(raw: String?): String? = raw?.takeIf { it.isNotEmpty() && it.length <= MAX_PIN_CHARS }

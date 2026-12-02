@@ -179,10 +179,16 @@ upload screenshots at all.
   with an Ed22 key (`AppBridgePlan.ED22_CERTS`: Little Explorer `20b1728d…`, 22 Web `a6062fd8…`, 22 Text `1f2cdf9b…`, TV Remote
   `731057fb…`; Ed22 apps do not share one key). `status` and `putDay` stay for listed apps; `verifyParentPin` is open to any
   Ed22-key app with no listing, so a new Ed22 app can use it with no kiosk change.
-- **`verifyParentPin`** `{pin}` -> `{result: ok|wrong|locked|no_pin, lockedForMs}`: is this the device's Parent Menu PIN (`PinStore`)?
-  The PIN is never returned, logged or stored. Same lockout as the Parent Menu, one shared budget (5 wrong in a row lock it
-  1, 2, 4, 8, max 15 min); a lockout in force answers `locked` before the typed PIN is looked at. `no_pin` = no parent PIN set yet
-  (the app falls back to its own). A missing, empty or over-64-character PIN is `wrong` without a strike.
+- **`verifyParentPin`** `{pin}` -> `{result: ok|wrong|locked|no_pin|error, lockedForMs}`: is this the signed-in parent's **profile PIN**
+  (Firestore `profile/{uid}.pin`, project homeschool-express, the PIN set in /me Personal Settings; a Number or a digit string,
+  4 digits, leading zeros restored)? The check stays inside the kiosk (`ProfilePinCheck`): it reads the doc with its own Firebase
+  session (the explorerAuth custom token is minted for the parent's uid, and rules let a uid read its own `profile/{uid}`),
+  compares in constant time and answers only the result. The PIN is never returned, logged or stored by the kiosk code (the
+  Firestore SDK's own local cache is the only copy). `no_pin` = nothing to check against (nobody signed in, no profile PIN, the
+  account can't read it, e.g. a HOL tablet): the app uses its own fallback. `error` = a PIN exists but couldn't be read now
+  (offline, timeout): try again. Wrong guesses: 5 in a row lock it for 1, 2, 4, 8, max 15 min, a counter of its own (not the
+  Parent Menu's); a lockout in force answers `locked` before anything is read. A missing, empty or over-64-character PIN is `wrong`
+  without a strike. The Parent Menu PIN (`PinStore`) is not used.
 - **Step 1, the day row (team-visible):** `students/{studentId}/team/portfolio/activity/{docPrefix}:{date}` (22 Text:
   `22text:{date}`), one transaction (read the whole doc, set with merge). New doc: `v, studentId, kind:'progress', source,
   planId, title, subject, tags, at, by, byRole:'system', href, date`. Every write: `dedupeKey: 'tool:app:{pkg}:{date}'`,

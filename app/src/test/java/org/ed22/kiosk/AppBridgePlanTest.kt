@@ -87,18 +87,6 @@ class AppBridgePlanTest {
         assertFalse(AppBridgePlan.methodAllowed("somethingElse", text, trusted = true))
     }
 
-    @Test fun pinAnswerNeverCarriesThePinAndMapsEveryOutcome() {
-        val ok = PinStore.Check.OK; val wrong = PinStore.Check.WRONG; val locked = PinStore.Check.LOCKED
-        assertEquals(AppBridgePlan.PinAnswer("no_pin"), AppBridgePlan.pinAnswer(false, 0, null))
-        assertEquals(AppBridgePlan.PinAnswer("no_pin"), AppBridgePlan.pinAnswer(false, 5000, ok))
-        assertEquals(AppBridgePlan.PinAnswer("ok"), AppBridgePlan.pinAnswer(true, 0, ok))
-        assertEquals(AppBridgePlan.PinAnswer("wrong"), AppBridgePlan.pinAnswer(true, 0, wrong))
-        assertEquals(AppBridgePlan.PinAnswer("wrong"), AppBridgePlan.pinAnswer(true, 0, null))       // nothing usable typed
-        assertEquals(AppBridgePlan.PinAnswer("locked", 60_000), AppBridgePlan.pinAnswer(true, 60_000, null))
-        assertEquals(AppBridgePlan.PinAnswer("locked", 60_000), AppBridgePlan.pinAnswer(true, 60_000, ok))  // a lockout in force wins, even over a right PIN
-        assertEquals(AppBridgePlan.PinAnswer("locked", 7_000), AppBridgePlan.pinAnswer(true, 7_000, locked))
-    }
-
     @Test fun typedPinInput() {
         assertEquals("2468", AppBridgePlan.pinInput("2468"))
         assertNull(AppBridgePlan.pinInput(null))
