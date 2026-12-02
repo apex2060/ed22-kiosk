@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeoutException
  *              in one transaction ([AppBridgePlan.mergeFields]); then, for an app with per-item details (22 Text),
  *              one batch setting each students/{studentId}/{messagesPath}/{msgId} (full replace). The day row goes
  *              first so counts and flags reach the team even when the details are refused (denied not_creator).
- *  - `verifyParentPin` {pin} -> {result: ok|wrong|locked|no_pin, lockedForMs}  is this the device's parent PIN? ([verifyParentPin])
+ *  - `verifyParentPin` {pin} -> {result: ok|wrong|locked|no_pin|error, lockedForMs}  is this the signed-in parent's profile PIN? ([verifyParentPin])
  * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert
  * (status, putDay), or signed with an Ed22 key ([AppBridgePlan.ED22_CERTS]; verifyParentPin, no listing needed).
  * Same answers and failure handling as the 22 Web bridge ([Web22Provider]); no logging beyond what the kiosk already reports.
@@ -125,24 +126,42 @@ class AppBridgeProvider : ContentProvider() {
     }
 
     /**
-     * Is the typed PIN the parent PIN of this device (Parent Menu PIN, [PinStore])? Answers only {result: ok|wrong|locked|no_pin,
-     * lockedForMs}: the PIN is never returned, logged or stored. Same lockout as the Parent Menu (5 wrong in a row lock it
-     * 1, 2, 4, 8, max 15 min; one shared budget, so the bridge is no easier to guess than the menu). Serialized so
-     * parallel calls can't dodge the strike count.
+     * Is the typed PIN the signed-in parent's profile PIN (`profile/{uid}.pin`)? Answers only {result: ok|wrong|locked|no_pin|error,
+     * lockedForMs}: see [ProfilePinCheck]. The PIN is never returned, logged or stored here. Serialized so parallel calls
+     * can't dodge the strike count.
      */
     private fun verifyParentPin(ctx: Context, extras: Bundle?): Bundle {
         val a = synchronized(pinLock) {
-            val has = PinStore.hasPin(ctx)
-            val locked = PinStore.lockoutRemainingMs(ctx)
-            val typed = AppBridgePlan.pinInput(extras?.getString("pin"))
-            val check = if (!has || locked > 0 || typed == null) null
-                else runCatching { PinStore.verify(ctx, typed) }.getOrDefault(PinStore.Check.WRONG)
-            AppBridgePlan.pinAnswer(has, if (check == PinStore.Check.LOCKED) PinStore.lockoutRemainingMs(ctx) else locked, check)
+            ProfilePinCheck.verify(extras?.getString("pin"), profileSource, PinAttempts(ctx), System.currentTimeMillis())
         }
         return Bundle().apply { putString("result", a.result); putLong("lockedForMs", a.lockedForMs) }
     }
 
     private val pinLock = Any()
+
+    /** The kiosk's own Firebase session reads its own profile doc (rules: a uid may read profile/{uid}). */
+    private val profileSource = object : ProfilePinCheck.Source {
+        override fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid
+        override fun read(uid: String): ProfilePinCheck.Read = try {
+            val snap = Tasks.await(FirebaseFirestore.getInstance().collection("profile").document(uid).get(Source.SERVER), 10, TimeUnit.SECONDS)
+            if (snap.exists() && snap.contains("pin")) ProfilePinCheck.Read.Pin(snap.get("pin")) else ProfilePinCheck.Read.None
+        } catch (e: Exception) {
+            val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
+            if (fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) ProfilePinCheck.Read.None else ProfilePinCheck.Read.Error
+        }
+    }
+
+    /** The bridge's own wrong-guess counter (private prefs), apart from the Parent Menu's. */
+    private class PinAttempts(ctx: Context) : ProfilePinCheck.Attempts {
+        private val p = ctx.getSharedPreferences("bridge_pin_attempts", Context.MODE_PRIVATE)
+        override fun lockedForMs(now: Long) = (p.getLong("locked_until", 0) - now).coerceAtLeast(0)
+        override fun state() = PinStore.Attempts(p.getInt("failures", 0), p.getInt("lockouts", 0))
+        override fun save(state: PinStore.Attempts, lockedUntil: Long) {
+            val e = p.edit().putInt("failures", state.failures).putInt("lockouts", state.lockouts)
+            if (lockedUntil > 0) e.putLong("locked_until", lockedUntil)
+            e.commit()
+        }
+    }
 
     private fun answer(result: String, reason: String) = Bundle().apply { putString("result", result); putString("reason", reason) }
 }
