@@ -104,6 +104,9 @@ object KioskPolicy {
         safely("screen lock token") { ScreenLock.ensureToken(ctx) }
         // 22 Text as the SMS app, stock SMS apps hidden only once it holds the role (SmsRolePlan).
         safely("sms role") { SmsRole.ensure(ctx) }
+        // POST_NOTIFICATIONS for 22 Text only when it is installed and cert-verified (SDK 33+).
+        // The status bar stays disabled; this grant matters when a parent pauses the kiosk.
+        safely("messages notifications") { grantMessagesNotifications(ctx) }
     }
 
     /**
@@ -169,6 +172,33 @@ object KioskPolicy {
             false
         }
     }
+
+    /**
+     * Grant POST_NOTIFICATIONS to 22 Text ([MessagesNotifyPlan]) when it is installed and signed
+     * with its pinned cert. Never granted to an unverified or missing package. Status bar stays off.
+     */
+    fun grantMessagesNotifications(ctx: Context): Boolean {
+        if (!isDeviceOwner(ctx)) return false
+        val installed = try {
+            ctx.packageManager.getPackageInfo(MessagesNotifyPlan.PKG, 0)
+            true
+        } catch (e: Exception) {
+            false
+        }
+        val certs = if (installed) Web22Provider.certs(ctx, MessagesNotifyPlan.PKG) else emptySet()
+        val why = SmsRolePlan.verified(installed, certs)
+        if (!MessagesNotifyPlan.shouldGrant(Build.VERSION.SDK_INT, why)) return false
+        return try {
+            dpm(ctx).setPermissionGrantState(
+                admin(ctx), MessagesNotifyPlan.PKG, Manifest.permission.POST_NOTIFICATIONS,
+                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not grant POST_NOTIFICATIONS to Messages", e)
+            false
+        }
+    }
+
 
     fun reboot(ctx: Context): Boolean {
         if (!isDeviceOwner(ctx)) return false

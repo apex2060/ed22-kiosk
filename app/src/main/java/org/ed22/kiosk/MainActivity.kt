@@ -99,6 +99,7 @@ class MainActivity : AppCompatActivity() {
     private var lockSub: android.widget.TextView? = null
     private var timeBanner: View? = null
     private val hideTimeBanner = Runnable { removeTimeBanner() }
+    private var unreadBanner: android.widget.TextView? = null
     private var lockWifiCallback: ConnectivityManager.NetworkCallback? = null
     private val lockScreenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -226,6 +227,8 @@ class MainActivity : AppCompatActivity() {
         DeviceSync.timeListeners += timeListener
         DeviceSync.timeWarnListeners += timeWarnListener
         updateLockOverlay()
+        UnreadStore.load(this)
+        refreshUnreadBanner()
         // Native Apps button removed (2026-11-02): /mobile shows its own apps icon. addAppsButton() kept unused.
 
         cornerTaps = CornerTapDetector(KioskConfig.CORNER_SIZE_DP * resources.displayMetrics.density) {
@@ -706,6 +709,7 @@ class MainActivity : AppCompatActivity() {
         refreshCoverText()
         lockListeners.onShown()
         lockOverlay?.bringToFront()
+        refreshUnreadBanner()
         applyLockIdle(lockIdle.coverShown(SystemClock.uptimeMillis()))
     }
 
@@ -728,6 +732,7 @@ class MainActivity : AppCompatActivity() {
         lockMessage = null
         lockSub = null
         if (::root.isInitialized && overlay.parent === root) root.removeView(overlay)
+        refreshUnreadBanner()
         syncKeepScreenOn()
     }
 
@@ -775,6 +780,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(banner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL).apply { topMargin = (24 * d).toInt() })
         timeBanner = banner
+        unreadBanner?.bringToFront()
         handler.removeCallbacks(hideTimeBanner)
         handler.postDelayed(hideTimeBanner, LockScreen.WARNING_SHOW_MS)
     }
@@ -783,6 +789,58 @@ class MainActivity : AppCompatActivity() {
         val b = timeBanner ?: return
         timeBanner = null
         if (::root.isInitialized && b.parent === root) root.removeView(b)
+    }
+
+    /**
+     * Persistent Messages unread banner (Ed22 blue). Hidden at 0. Tappable: opens Messages when
+     * that app is allowed. Drawn over the home page and the lock cover; the status bar stays off.
+     */
+    fun refreshUnreadBanner() {
+        if (Looper.myLooper() != Looper.getMainLooper()) { handler.post { refreshUnreadBanner() }; return }
+        if (!::root.isInitialized || isDestroyed) return
+        val state = UnreadStore.state
+        if (!UnreadBanner.visible(state)) {
+            removeUnreadBanner()
+            return
+        }
+        val text = UnreadBanner.label(state)
+        val existing = unreadBanner
+        if (existing != null) {
+            if (existing.text?.toString() != text) existing.text = text
+            existing.bringToFront()
+            return
+        }
+        val d = resources.displayMetrics.density
+        val banner = android.widget.TextView(this).apply {
+            this.text = text
+            textSize = 16f
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER
+            setPadding((20 * d).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
+            setBackgroundColor(0xFF1E5AA8.toInt()) // Theme.Kiosk colorPrimary (Ed22 blue)
+            elevation = 10 * d
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Messages"
+            setOnClickListener { openMessagesFromBanner() }
+        }
+        root.addView(banner, FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP))
+        unreadBanner = banner
+        banner.bringToFront()
+    }
+
+    private fun removeUnreadBanner() {
+        val b = unreadBanner ?: return
+        unreadBanner = null
+        if (::root.isInitialized && b.parent === root) root.removeView(b)
+    }
+
+    private fun openMessagesFromBanner() {
+        try {
+            DeviceSync.launch(this, SmsRolePlan.PKG)
+        } catch (e: Exception) {
+            android.util.Log.i("MainActivity", "Messages banner: could not open Messages")
+        }
     }
 
     private fun refreshLockBattery() {

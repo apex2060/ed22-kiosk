@@ -30,6 +30,7 @@ import java.util.concurrent.TimeoutException
  *              one batch setting each students/{studentId}/{messagesPath}/{msgId} (full replace). The day row goes
  *              first so counts and flags reach the team even when the details are refused (denied not_creator).
  *  - `verifyParentPin` {pin} -> {result: ok|wrong|locked|no_pin|error, lockedForMs}  is this the signed-in parent's profile PIN? ([verifyParentPin])
+ *  - `putUnread` {count, sender?} -> {result: ok}  22 Text's unread inbox count for the kiosk-drawn banner ([putUnread])
  * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert
  * (status, putDay), or signed with an Ed22 key ([AppBridgePlan.ED22_CERTS]; verifyParentPin, no listing needed).
  * Same answers and failure handling as the 22 Web bridge ([Web22Provider]); no logging beyond what the kiosk already reports.
@@ -46,7 +47,7 @@ class AppBridgeProvider : ContentProvider() {
         val ctx = context ?: return null
         val pkgs = ctx.packageManager.getPackagesForUid(Binder.getCallingUid())?.toList().orEmpty()
         // Caller = the calling uid's packages (Binder), never a name the caller sends. Registered apps (TOOLS) keep status/putDay;
-        // any app signed with an Ed22 key may use the key-only methods (verifyParentPin).
+        // any app signed with an Ed22 key may use the key-only methods (verifyParentPin); putUnread is 22 Text only.
         val tool = AppBridgePlan.callerTool(pkgs, { Web22Provider.certs(ctx, it) })
         val trusted = AppBridgePlan.callerTrusted(pkgs, { Web22Provider.certs(ctx, it) })
         if (tool == null && !trusted) throw SecurityException("Not an allowed Ed22 app")
@@ -60,6 +61,7 @@ class AppBridgeProvider : ContentProvider() {
                 AppBridgePlan.M_STATUS -> status(ctx)
                 AppBridgePlan.M_PUT_DAY -> putDay(ctx, tool!!, extras ?: Bundle())
                 AppBridgePlan.M_VERIFY_PARENT_PIN -> verifyParentPin(ctx, extras)
+                AppBridgePlan.M_PUT_UNREAD -> putUnread(ctx, extras ?: Bundle())
                 else -> null
             }
         } finally {
@@ -123,6 +125,17 @@ class AppBridgeProvider : ContentProvider() {
             fe?.code == FirebaseFirestoreException.Code.INVALID_ARGUMENT -> answer(AppBridgePlan.DENIED, AppBridgePlan.WHY_TOO_LARGE)
             else -> answer(AppBridgePlan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
         }
+    }
+
+    /**
+     * 22 Text's current unread count (and optional latest sender label, never a message body).
+     * Stored for the kiosk-drawn banner; the status bar stays off. The PIN / profile path is unused.
+     */
+    private fun putUnread(ctx: Context, extras: Bundle): Bundle {
+        val count = extras.getInt("count", 0)
+        val state = UnreadBanner.parse(count, extras.getString("sender"))
+        UnreadStore.set(ctx, state)
+        return answer(AppBridgePlan.OK, "")
     }
 
     /**

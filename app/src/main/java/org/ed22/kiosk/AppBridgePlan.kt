@@ -33,6 +33,8 @@ object AppBridgePlan {
     const val M_PUT_DAY = "putDay"
     /** Any Ed22-signed app asks "is this the parent PIN?"; answered ok/wrong/locked/no_pin/error only (see [ProfilePinCheck]). */
     const val M_VERIFY_PARENT_PIN = "verifyParentPin"
+    /** 22 Text (TOOLS) pushes the current unread SMS/MMS count so the kiosk can draw its own banner. */
+    const val M_PUT_UNREAD = "putUnread"
 
     const val INSTALLS = "installs"
     /** One putDay wire, in UTF-8 bytes (entry + messages; apps chunk under ~600 KB). Over = denied too_large, never retried. */
@@ -112,9 +114,10 @@ object AppBridgePlan {
     /**
      * Per-method rules. status and putDay stay for apps listed in [TOOLS] (package + their own pinned cert), as before;
      * [M_VERIFY_PARENT_PIN] is open to any [callerTrusted] app, listed or not.
+     * [M_PUT_UNREAD] is 22 Text only (a listed tool), same as status/putDay: only Messages has the inbox count.
      */
     fun methodAllowed(method: String, tool: Tool?, trusted: Boolean): Boolean = when (method) {
-        M_STATUS, M_PUT_DAY -> tool != null
+        M_STATUS, M_PUT_DAY, M_PUT_UNREAD -> tool != null
         M_VERIFY_PARENT_PIN -> tool != null || trusted
         else -> false
     }
