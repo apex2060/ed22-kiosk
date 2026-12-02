@@ -28,7 +28,9 @@ import java.util.concurrent.TimeoutException
  *              in one transaction ([AppBridgePlan.mergeFields]); then, for an app with per-item details (22 Text),
  *              one batch setting each students/{studentId}/{messagesPath}/{msgId} (full replace). The day row goes
  *              first so counts and flags reach the team even when the details are refused (denied not_creator).
- * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert.
+ *  - `verifyParentPin` {pin} -> {result: ok|wrong|locked|no_pin, lockedForMs}  is this the device's parent PIN? ([verifyParentPin])
+ * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert
+ * (status, putDay), or signed with an Ed22 key ([AppBridgePlan.ED22_CERTS]; verifyParentPin, no listing needed).
  * Same answers and failure handling as the 22 Web bridge ([Web22Provider]); no logging beyond what the kiosk already reports.
  */
 class AppBridgeProvider : ContentProvider() {
@@ -42,12 +44,21 @@ class AppBridgeProvider : ContentProvider() {
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
         val pkgs = ctx.packageManager.getPackagesForUid(Binder.getCallingUid())?.toList().orEmpty()
-        val tool = AppBridgePlan.callerTool(pkgs, { Web22Provider.certs(ctx, it) }) ?: throw SecurityException("Not an allowed Ed22 app")
+        // Caller = the calling uid's packages (Binder), never a name the caller sends. Registered apps (TOOLS) keep status/putDay;
+        // any app signed with an Ed22 key may use the key-only methods (verifyParentPin).
+        val tool = AppBridgePlan.callerTool(pkgs, { Web22Provider.certs(ctx, it) })
+        val trusted = AppBridgePlan.callerTrusted(pkgs, { Web22Provider.certs(ctx, it) })
+        if (tool == null && !trusted) throw SecurityException("Not an allowed Ed22 app")
+        if (!AppBridgePlan.methodAllowed(method, tool, trusted)) {
+            if (method == AppBridgePlan.M_STATUS || method == AppBridgePlan.M_PUT_DAY) throw SecurityException("Not an allowed Ed22 app")
+            return null
+        }
         val token = Binder.clearCallingIdentity()
         try {
             return when (method) {
                 AppBridgePlan.M_STATUS -> status(ctx)
-                AppBridgePlan.M_PUT_DAY -> putDay(ctx, tool, extras ?: Bundle())
+                AppBridgePlan.M_PUT_DAY -> putDay(ctx, tool!!, extras ?: Bundle())
+                AppBridgePlan.M_VERIFY_PARENT_PIN -> verifyParentPin(ctx, extras)
                 else -> null
             }
         } finally {
@@ -112,6 +123,26 @@ class AppBridgeProvider : ContentProvider() {
             else -> answer(AppBridgePlan.ERROR, if (e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE) "offline" else "write_failed")
         }
     }
+
+    /**
+     * Is the typed PIN the parent PIN of this device (Parent Menu PIN, [PinStore])? Answers only {result: ok|wrong|locked|no_pin,
+     * lockedForMs}: the PIN is never returned, logged or stored. Same lockout as the Parent Menu (5 wrong in a row lock it
+     * 1, 2, 4, 8, max 15 min; one shared budget, so the bridge is no easier to guess than the menu). Serialized so
+     * parallel calls can't dodge the strike count.
+     */
+    private fun verifyParentPin(ctx: Context, extras: Bundle?): Bundle {
+        val a = synchronized(pinLock) {
+            val has = PinStore.hasPin(ctx)
+            val locked = PinStore.lockoutRemainingMs(ctx)
+            val typed = AppBridgePlan.pinInput(extras?.getString("pin"))
+            val check = if (!has || locked > 0 || typed == null) null
+                else runCatching { PinStore.verify(ctx, typed) }.getOrDefault(PinStore.Check.WRONG)
+            AppBridgePlan.pinAnswer(has, if (check == PinStore.Check.LOCKED) PinStore.lockoutRemainingMs(ctx) else locked, check)
+        }
+        return Bundle().apply { putString("result", a.result); putLong("lockedForMs", a.lockedForMs) }
+    }
+
+    private val pinLock = Any()
 
     private fun answer(result: String, reason: String) = Bundle().apply { putString("result", result); putString("reason", reason) }
 }
