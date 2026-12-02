@@ -177,7 +177,7 @@ upload screenshots at all.
 - **Who may call:** refused (`SecurityException`) unless the calling uid (Binder, never a name the caller sends) is a listed package
   signed with its pinned cert (22 Text's `1f2cdf9b…4cda` is listed; listed certs are also pinned for `kiosk.install`) **or** signed
   with an Ed22 key (`AppBridgePlan.ED22_CERTS`: Little Explorer `20b1728d…`, 22 Web `a6062fd8…`, 22 Text `1f2cdf9b…`, TV Remote
-  `731057fb…`; Ed22 apps do not share one key). `status` and `putDay` stay for listed apps; `verifyParentPin` is open to any
+  `731057fb…`; Ed22 apps do not share one key). `status`, `putDay` and `putUnread` stay for listed apps (22 Text); `verifyParentPin` is open to any
   Ed22-key app with no listing, so a new Ed22 app can use it with no kiosk change.
 - **`verifyParentPin`** `{pin}` -> `{result: ok|wrong|locked|no_pin|error, lockedForMs}`: is this the signed-in parent's **profile PIN**
   (Firestore `profile/{uid}.pin`, project homeschool-express, the PIN set in /me Personal Settings; a Number or a digit string,
@@ -189,6 +189,13 @@ upload screenshots at all.
   (offline, timeout): try again. Wrong guesses: 5 in a row lock it for 1, 2, 4, 8, max 15 min, a counter of its own (not the
   Parent Menu's); a lockout in force answers `locked` before anything is read. A missing, empty or over-64-character PIN is `wrong`
   without a strike. The Parent Menu PIN (`PinStore`) is not used.
+- **`putUnread`** `{count, sender?}` -> `{result: ok}` (22 Text only): the current unread SMS/MMS
+  count, and optionally the latest sender's display name (never a message body). The kiosk stores
+  it and draws its own tappable banner (Ed22 blue, hidden at 0, opens Messages) on the home page and
+  over the lock cover. The status bar stays disabled (`setStatusBarDisabled(true)`); lock-task still
+  excludes notifications. On SDK 33+ the kiosk grants `POST_NOTIFICATIONS` to `org.ed22.text22` only
+  when that package is installed and signed with its pinned cert, so notifications work if a parent
+  pauses the kiosk (the status bar comes back then).
 - **Step 1, the day row (team-visible):** `students/{studentId}/team/portfolio/activity/{docPrefix}:{date}` (22 Text:
   `22text:{date}`), one transaction (read the whole doc, set with merge). New doc: `v, studentId, kind:'progress', source,
   planId, title, subject, tags, at, by, byRole:'system', href, date`. Every write: `dedupeKey: 'tool:app:{pkg}:{date}'`,

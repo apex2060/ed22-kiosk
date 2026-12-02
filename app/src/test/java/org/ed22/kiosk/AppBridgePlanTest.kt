@@ -78,8 +78,11 @@ class AppBridgePlanTest {
         // status / putDay: only listed apps (as before), a trusted-but-unlisted app is refused
         assertTrue(AppBridgePlan.methodAllowed("status", text, trusted = true))
         assertTrue(AppBridgePlan.methodAllowed("putDay", text, trusted = true))
+        assertTrue(AppBridgePlan.methodAllowed("putUnread", text, trusted = true))
         assertFalse(AppBridgePlan.methodAllowed("status", null, trusted = true))
         assertFalse(AppBridgePlan.methodAllowed("putDay", null, trusted = true))
+        // putUnread is 22 Text only (listed), not every Ed22-key app
+        assertFalse(AppBridgePlan.methodAllowed("putUnread", null, trusted = true))
         // verifyParentPin: any trusted caller, listed or not; never an untrusted one
         assertTrue(AppBridgePlan.methodAllowed("verifyParentPin", null, trusted = true))
         assertTrue(AppBridgePlan.methodAllowed("verifyParentPin", text, trusted = true))
