@@ -119,6 +119,7 @@ object AppBridgePlan {
     fun methodAllowed(method: String, tool: Tool?, trusted: Boolean): Boolean = when (method) {
         M_STATUS, M_PUT_DAY, M_PUT_UNREAD -> tool != null
         M_VERIFY_PARENT_PIN -> tool != null || trusted
+        BridgeRequest.M_REQUEST -> trusted      // CA-12: any Ed22-signed app, every request type (signature only, Ryan t508u)
         else -> false
     }
 
