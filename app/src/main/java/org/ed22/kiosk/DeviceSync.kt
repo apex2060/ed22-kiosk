@@ -265,6 +265,7 @@ object DeviceSync {
     /** Applies the policy in force (rules, lock task, alarm), tells listeners, and reports a new rev / source. */
     private fun applyPolicy() {
         enforce(app)
+        refreshToolFlags(app)
         val policy = policy(app)
         listeners.toList().forEach { runCatching { it(policy) }.onFailure { e -> Log.w(TAG, "policy listener", e) } }
         val key = "${policyRev(app)}|${policySource(app)}"
@@ -469,7 +470,8 @@ object DeviceSync {
     fun appStates(ctx: Context, now: Long = System.currentTimeMillis()): Map<String, Rules.State> {
         val sid = Prefs.activeStudentId(ctx)
         val zone = ZoneId.systemDefault()
-        val used = Rules.Used { pkg, who, from, to -> AppUsage.usedMinutes(ctx, pkg, who, from, to) }
+        // CA-12 follow-up (Ryan t513u): a tool flagged leTrack:false is not timed by the tablet's own screen time (ToolTrack).
+        val used = ToolTrack.wrap(Rules.Used { pkg, who, from, to -> AppUsage.usedMinutes(ctx, pkg, who, from, to) }) { pkg, who -> ToolTrack.isUntracked(ctx, who, pkg) }
         val policy = policy(ctx)
         val strict = policy.optBoolean("strict", false)
         val states = Reclaim.lockedStates(policy.optBoolean("locked", false),
@@ -551,6 +553,13 @@ object DeviceSync {
 
     fun isAllowed(ctx: Context, pkg: String) = appStates(ctx)[pkg]?.allowed == true
 
+    /** CA-12 follow-up: re-read the active child's tools' `leTrack` flags (throttled); the rules re-run when one changed. */
+    fun refreshToolFlags(ctx: Context, force: Boolean = false) {
+        val sid = Prefs.activeStudentId(ctx)
+        val pkgs = allowedEntries(policy(ctx)).keys
+        ToolTrack.refresh(ctx, sid, pkgs, force) { handler.post { enforce(ctx) } }
+    }
+
     /** The child using the tablet (null = parent mode). Splits an open app session and re-checks the rules. */
     fun setActiveChild(ctx: Context, studentId: String?) {
         val sid = studentId?.takeIf { it.isNotBlank() }
@@ -558,6 +567,7 @@ object DeviceSync {
         Log.i(TAG, "Active child: ${sid ?: "parent"}")
         AppUsage.switchChild(ctx) { Prefs.setActiveStudentId(ctx, sid) }
         enforce(ctx)
+        refreshToolFlags(ctx, force = true)
         DnsFilter.refresh("active child")
     }
 

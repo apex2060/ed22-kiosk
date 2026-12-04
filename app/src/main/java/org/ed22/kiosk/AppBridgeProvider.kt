@@ -195,6 +195,7 @@ class AppBridgeProvider : ContentProvider() {
                 BridgeRequest.GET_CURRENT_CHILD -> currentChild(ctx)
                 BridgeRequest.GET_TOOL_INSTANCE -> toolInstance(ctx, caller, r.params)
                 BridgeRequest.SEND_COMMAND -> sendCommand(ctx, caller, r.params)
+                BridgeRequest.SET_TOOL_FLAG -> setToolFlag(ctx, caller, r.params)
                 else -> commandResult(r.params)
             }, r.rid)
         } catch (f: BridgeRequest.Fail) {
@@ -260,7 +261,9 @@ class AppBridgeProvider : ContentProvider() {
             }
         }
         val now = System.currentTimeMillis()
-        val used = BridgeRequest.usedTodayMs(doc, sid, tvs, now, zone)
+        val dayStart = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+        val tabletMs = (AppUsage.usedMinutes(ctx, toolId.removePrefix("app:"), sid, dayStart, now) * 60_000).toLong()
+        val used = BridgeRequest.usedTodayMs(doc, sid, tvs, now, zone, tabletMs)
         val access = BridgeRequest.access(student.optJSONObject("appAccess")?.optJSONObject(BridgeRequest.accessKey(toolId)), toolId.removePrefix("app:"), sid, used, now, zone)
         if (doc.optBoolean("archived")) access.put("allowed", false).put("why", "archived").put("leftMs", 0)
         return Tool(toolId, sid, student, doc, stale, access)
@@ -291,6 +294,21 @@ class AppBridgeProvider : ContentProvider() {
             postShare(target, cmd); via = "tvShare"     // a TV the parent controls through a share (Q7)
         }
         return JSONObject().put("id", cmd.getString("id")).put("sentAt", now).put("limitMs", cmd.opt("limitMs") ?: JSONObject.NULL).put("via", via)
+    }
+
+    /** A tool sets a boolean flag on its own instance for the current child (CA-12 follow-up; [ToolTrack]). Idempotent: no write when it already is. */
+    private fun setToolFlag(ctx: Context, caller: String, p: JSONObject): JSONObject {
+        signedIn()
+        val f = BridgeRequest.flagReq(p, caller, Prefs.activeStudentId(ctx))
+        val path = BridgeRequest.toolPath(f.studentId, f.toolId)
+        val doc = read(path).first ?: throw BridgeRequest.Fail(BridgeRequest.E_NOT_FOUND, "${f.toolId} is not assigned to this child")
+        val changed = !doc.has(f.name) || doc.opt(f.name) != f.value
+        if (changed) Tasks.await(FirebaseFirestore.getInstance().document(path).update(mapOf(f.name to f.value)), 10, TimeUnit.SECONDS)
+        if (f.name == ToolTrack.FLAG) {
+            ToolTrack.set(ctx, f.studentId, f.toolId.removePrefix("app:"), f.value)
+            if (changed) android.os.Handler(android.os.Looper.getMainLooper()).post { DeviceSync.enforce(ctx) }
+        }
+        return JSONObject().put("tool", f.toolId).put("studentId", f.studentId).put("name", f.name).put("value", f.value).put("changed", changed)
     }
 
     private fun postShare(target: String, cmd: JSONObject) {

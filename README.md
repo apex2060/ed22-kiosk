@@ -179,6 +179,12 @@ upload screenshots at all.
   with an Ed22 key (`AppBridgePlan.ED22_CERTS`: Little Explorer `20b1728d…`, 22 Web `a6062fd8…`, 22 Text `1f2cdf9b…`, TV Remote
   `731057fb…`; Ed22 apps do not share one key). `status`, `putDay` and `putUnread` stay for listed apps (22 Text); `verifyParentPin` is open to any
   Ed22-key app with no listing, so a new Ed22 app can use it with no kiosk change.
+- **`request`** (v1, any Ed22-signed app, every type, no access table; `BridgeRequest`): `getCurrentChild`, `getToolInstance`, `sendCommand`,
+  `getCommandResult`, `setToolFlag`. **`leTrack`** (CA-12): a tool instance (`students/{sid}/team/portfolio/tools/app:<pkg>`) with
+  `leTrack: false` is a tool Little Explorer does not time: the tablet's own screen time in that app no longer counts against its limit
+  (it is still recorded); other slots (a TV, via `elsewhere`) still count. Absent / true = timed as before. The tool sets it itself:
+  `request setToolFlag {name:'leTrack', value:false}` (own `app:<callerPackage>` instance, current child only; contract and parent-owned
+  fields such as `tv`, `usage`, `progress` are refused). The tablet re-reads the flag (`ToolTrack`) when the child or policy changes.
 - **`verifyParentPin`** `{pin}` -> `{result: ok|wrong|locked|no_pin|error, lockedForMs}`: is this the signed-in parent's **profile PIN**
   (Firestore `profile/{uid}.pin`, project homeschool-express, the PIN set in /me Personal Settings; a Number or a digit string,
   4 digits, leading zeros restored)? The check stays inside the kiosk (`ProfilePinCheck`): it reads the doc with its own Firebase
