@@ -17,6 +17,9 @@ import java.time.ZoneId
  *   getToolInstance {tool?, studentId?}   -> {toolId, studentId, name, archived, off, data, access}
  *   sendCommand {target, command, studentId?, tool?} -> {id, sentAt, limitMs, via}
  *   getCommandResult {target, id}         -> {state: waiting|ok|failed, why, childSession}
+ *   setToolFlag {name, value: boolean, tool?, studentId?} -> {tool, studentId, name, value, changed}
+ *       a tool sets a boolean field on ITS OWN instance (`app:<callerPackage>`) for the CURRENT child only; contract / parent-owned fields
+ *       ([RESERVED]) are refused. `leTrack: false` = "Little Explorer does not time this tool on the tablet" ([ToolTrack]).
  * The planning (validation, time left, the command stamped) is here, pure and JVM-tested; Firestore / HTTP in AppBridgeProvider.
  */
 object BridgeRequest {
@@ -28,7 +31,14 @@ object BridgeRequest {
     const val GET_TOOL_INSTANCE = "getToolInstance"
     const val SEND_COMMAND = "sendCommand"
     const val GET_COMMAND_RESULT = "getCommandResult"
-    val TYPES = setOf(GET_CURRENT_CHILD, GET_TOOL_INSTANCE, SEND_COMMAND, GET_COMMAND_RESULT)
+    /** CA-12 follow-up: a tool sets a boolean flag on ITS OWN instance for the current child (e.g. `leTrack: false`, see [ToolTrack]). */
+    const val SET_TOOL_FLAG = "setToolFlag"
+    val TYPES = setOf(GET_CURRENT_CHILD, GET_TOOL_INSTANCE, SEND_COMMAND, GET_COMMAND_RESULT, SET_TOOL_FLAG)
+
+    /** Fields of a tool instance that belong to the contract, the parent or the hub: never writable through setToolFlag. */
+    private val RESERVED = setOf("contract", "toolId", "studentId", "tool", "key", "title", "img", "item", "describe", "action", "usage", "progress",
+        "insights", "createdOn", "createdBy", "assignedBy", "reportedOn", "archived", "tv", "id")
+    private val FLAG_NAME = Regex("^[a-z][A-Za-z0-9]{0,39}$")
 
     // error codes (fixed list)
     const val E_NOT_ALLOWED = "not_allowed"
@@ -74,6 +84,25 @@ object BridgeRequest {
 
     fun fail(f: Fail, rid: String?): Map<String, Any?> = mapOf("v" to V, "ok" to false, "result" to "{}", "error" to f.code, "message" to (f.message ?: ""), "rid" to rid)
 
+    /** The tool instance's `leTrack`: false only when exactly false (absent / true = Little Explorer times it). */
+    fun tracked(tool: JSONObject?): Boolean = tool?.opt(ToolTrack.FLAG) != false
+
+    /** setToolFlag: the caller's OWN tool, the CURRENT child, a plain flag name and a boolean. */
+    data class FlagReq(val toolId: String, val studentId: String, val name: String, val value: Boolean)
+
+    fun flagReq(p: JSONObject, callerPkg: String, currentSid: String?): FlagReq {
+        val own = "app:$callerPkg"
+        val t = p.optString("tool").trim().ifEmpty { own }
+        if (t != own) throw Fail(E_NOT_ALLOWED, "a tool can set flags only on its own instance")
+        val cur = currentSid?.trim().orEmpty().ifEmpty { throw Fail(E_NO_CHILD, "no child is using this tablet") }
+        val s = p.optString("studentId").trim().ifEmpty { cur }
+        if (s != cur) throw Fail(E_NOT_ALLOWED, "only for the child using this tablet")
+        val name = p.optString("name").trim()
+        if (!FLAG_NAME.matches(name) || name in RESERVED) throw Fail(E_INVALID, "bad flag name")
+        val v = p.opt("value") as? Boolean ?: throw Fail(E_INVALID, "value must be true or false")
+        return FlagReq(own, cur, name, v)
+    }
+
     /** The caller's own package: the first of the calling uid's packages signed with an Ed22 key. */
     fun callerPackage(pkgs: List<String>, certsOf: (String) -> Set<String>, trusted: Set<String> = AppBridgePlan.ED22_CERTS): String? =
         pkgs.firstOrNull { p -> certsOf(p).any { it.lowercase() in trusted } }
@@ -116,11 +145,12 @@ object BridgeRequest {
      * date is today (written always, also when the TV may not write the tool doc), plus a running session of this child on that TV.
      * [tvDocs] = TV doc id -> the TV doc's `status` (may be missing). Tablet slots are not counted.
      */
-    fun usedTodayMs(tool: JSONObject, sid: String, tvStatus: Map<String, JSONObject?>, nowMs: Long, zone: ZoneId): Long {
+    fun usedTodayMs(tool: JSONObject, sid: String, tvStatus: Map<String, JSONObject?>, nowMs: Long, zone: ZoneId, tabletMs: Long = 0): Long {
         val day = today(nowMs, zone)
-        val targets = tool.optJSONObject("tv")?.optJSONObject("targets") ?: return 0
+        // The tablet's own screen time counts only while the tool is tracked by Little Explorer (not leTrack:false, see [ToolTrack]).
+        var ms = if (tracked(tool)) tabletMs else 0L
+        val targets = tool.optJSONObject("tv")?.optJSONObject("targets") ?: return ms
         val slots = tool.optJSONObject("usage")?.optJSONObject(day)
-        var ms = 0L
         for (tv in targets.keys()) {
             val slot = slots?.optJSONObject(tv)?.optLong("seconds", 0) ?: 0
             val st = tvStatus[tv]
