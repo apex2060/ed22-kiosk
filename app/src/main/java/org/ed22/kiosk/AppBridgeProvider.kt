@@ -15,6 +15,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
@@ -31,6 +34,8 @@ import java.util.concurrent.TimeoutException
  *              first so counts and flags reach the team even when the details are refused (denied not_creator).
  *  - `verifyParentPin` {pin} -> {result: ok|wrong|locked|no_pin|error, lockedForMs}  is this the signed-in parent's profile PIN? ([verifyParentPin])
  *  - `putUnread` {count, sender?} -> {result: ok}  22 Text's unread inbox count for the kiosk-drawn banner ([putUnread])
+ *  - `request` {v, type, params, rid} -> {v, ok, result, error, message, rid}  the generic versioned protocol ([BridgeRequest], CA-12):
+ *              any Ed22-signed app, every type (signature-only, Ryan t508u)
  * Every call is refused unless the calling uid is an app listed in [AppBridgePlan.TOOLS], signed with its pinned cert
  * (status, putDay), or signed with an Ed22 key ([AppBridgePlan.ED22_CERTS]; verifyParentPin, no listing needed).
  * Same answers and failure handling as the 22 Web bridge ([Web22Provider]); no logging beyond what the kiosk already reports.
@@ -57,6 +62,11 @@ class AppBridgeProvider : ContentProvider() {
         }
         val token = Binder.clearCallingIdentity()
         try {
+            // CA-12: signature only (Ryan t508u): every request type for any Ed22-signed caller, no access table.
+            if (method == BridgeRequest.M_REQUEST) {
+                val caller = BridgeRequest.callerPackage(pkgs, { Web22Provider.certs(ctx, it) }) ?: throw SecurityException("Not an allowed Ed22 app")
+                return request(ctx, caller, extras ?: Bundle())
+            }
             return when (method) {
                 AppBridgePlan.M_STATUS -> status(ctx)
                 AppBridgePlan.M_PUT_DAY -> putDay(ctx, tool!!, extras ?: Bundle())
@@ -174,6 +184,146 @@ class AppBridgeProvider : ContentProvider() {
             if (lockedUntil > 0) e.putLong("locked_until", lockedUntil)
             e.commit()
         }
+    }
+
+    // ---------------------------------------------------------------- request v1 (CA-12; BridgeRequest)
+    private fun request(ctx: Context, caller: String, b: Bundle): Bundle {
+        val rid = b.getString("rid")
+        val out = try {
+            val r = BridgeRequest.parse(b.getInt("v", 1), b.getString("type"), b.getString("params"), rid)
+            BridgeRequest.ok(when (r.type) {
+                BridgeRequest.GET_CURRENT_CHILD -> currentChild(ctx)
+                BridgeRequest.GET_TOOL_INSTANCE -> toolInstance(ctx, caller, r.params)
+                BridgeRequest.SEND_COMMAND -> sendCommand(ctx, caller, r.params)
+                else -> commandResult(r.params)
+            }, r.rid)
+        } catch (f: BridgeRequest.Fail) {
+            BridgeRequest.fail(f, rid)
+        } catch (e: Exception) {
+            BridgeRequest.fail(failOf(e), rid)
+        }
+        return Bundle().apply {
+            putInt("v", out["v"] as Int); putBoolean("ok", out["ok"] as Boolean)
+            putString("result", out["result"] as String); putString("error", out["error"] as String); putString("message", out["message"] as String)
+            putString("rid", out["rid"] as String?)
+        }
+    }
+
+    private fun failOf(e: Exception): BridgeRequest.Fail {
+        val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
+        return when {
+            fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> BridgeRequest.Fail(BridgeRequest.E_DENIED, "Firestore denied it")
+            e is TimeoutException || fe?.code == FirebaseFirestoreException.Code.UNAVAILABLE -> BridgeRequest.Fail(BridgeRequest.E_OFFLINE, "offline")
+            else -> BridgeRequest.Fail(BridgeRequest.E_ERROR, e.javaClass.simpleName)
+        }
+    }
+
+    private val zone: ZoneId get() = Web22Plan.zone(ZoneId.systemDefault().id)
+
+    private fun json(v: Any?): JSONObject = BridgeRequest.toJson(v) { if (it is Timestamp) it.toDate().time else it.toString() } as? JSONObject ?: JSONObject()
+
+    /** Server first; offline -> the cache, marked stale. null = no doc. */
+    private fun read(path: String): Pair<JSONObject?, Boolean> {
+        val ref = FirebaseFirestore.getInstance().document(path)
+        return try {
+            Tasks.await(ref.get(Source.SERVER), 10, TimeUnit.SECONDS).let { (if (it.exists()) json(it.data) else null) to false }
+        } catch (e: Exception) {
+            if (failOf(e).code != BridgeRequest.E_OFFLINE) throw e
+            Tasks.await(ref.get(Source.CACHE), 5, TimeUnit.SECONDS).let { (if (it.exists()) json(it.data) else null) to true }
+        }
+    }
+
+    private fun signedIn() { if (FirebaseAuth.getInstance().currentUser == null) throw BridgeRequest.Fail(BridgeRequest.E_DENIED, "the tablet is not signed in") }
+
+    private fun currentChild(ctx: Context): JSONObject {
+        signedIn()
+        val sid = BridgeRequest.studentId(JSONObject(), Prefs.activeStudentId(ctx))
+        val st = read("students/$sid").first ?: throw BridgeRequest.Fail(BridgeRequest.E_NOT_FOUND, "child not found")
+        return JSONObject().put("studentId", sid).put("name", st.optString("name")).put("color", st.opt("color") ?: JSONObject.NULL).put("img", st.opt("img") ?: JSONObject.NULL)
+    }
+
+    private class Tool(val id: String, val sid: String, val student: JSONObject, val doc: JSONObject, val stale: Boolean, val access: JSONObject)
+
+    /** The child's tool doc + the time left, from appAccess and today's TV time (BridgeRequest.usedTodayMs). */
+    private fun tool(ctx: Context, caller: String, p: JSONObject): Tool {
+        signedIn()
+        val toolId = BridgeRequest.toolId(p, caller)
+        val sid = BridgeRequest.studentId(p, Prefs.activeStudentId(ctx))
+        val student = read("students/$sid").first ?: throw BridgeRequest.Fail(BridgeRequest.E_NOT_FOUND, "child not found")
+        val (doc, stale) = read(BridgeRequest.toolPath(sid, toolId))
+        if (doc == null) throw BridgeRequest.Fail(BridgeRequest.E_NOT_FOUND, "$toolId is not assigned to this child")
+        val tvs = HashMap<String, JSONObject?>()
+        doc.optJSONObject("tv")?.optJSONObject("targets")?.let { t ->
+            for (k in t.keys()) {
+                val path = t.optJSONObject(k)?.optString("path").orEmpty()
+                tvs[k] = if (path.isEmpty()) null else runCatching { read(path).first?.optJSONObject("status") }.getOrNull()
+            }
+        }
+        val now = System.currentTimeMillis()
+        val used = BridgeRequest.usedTodayMs(doc, sid, tvs, now, zone)
+        val access = BridgeRequest.access(student.optJSONObject("appAccess")?.optJSONObject(BridgeRequest.accessKey(toolId)), toolId.removePrefix("app:"), sid, used, now, zone)
+        if (doc.optBoolean("archived")) access.put("allowed", false).put("why", "archived").put("leftMs", 0)
+        return Tool(toolId, sid, student, doc, stale, access)
+    }
+
+    private fun toolInstance(ctx: Context, caller: String, p: JSONObject): JSONObject {
+        val t = tool(ctx, caller, p)
+        val a = t.student.optJSONObject("appAccess")?.optJSONObject(BridgeRequest.accessKey(t.id))
+        return JSONObject().put("toolId", t.id).put("studentId", t.sid).put("name", t.student.optString("name"))
+            .put("archived", t.doc.optBoolean("archived")).put("off", a?.optBoolean("off") ?: false).put("stale", t.stale)
+            .put("data", BridgeRequest.toolData(t.doc, System.currentTimeMillis(), zone)).put("access", t.access)
+    }
+
+    private fun sendCommand(ctx: Context, caller: String, p: JSONObject): JSONObject {
+        signedIn()
+        val target = BridgeRequest.target(p)
+        val child = if (p.optString("studentId").isNotBlank()) tool(ctx, caller, p) else null
+        if (child?.stale == true) throw BridgeRequest.Fail(BridgeRequest.E_OFFLINE, "offline")
+        val now = System.currentTimeMillis()
+        val cmd = BridgeRequest.stamp(p, caller, now, child?.let { it.sid to it.student.optString("name") }, child?.access)
+        val map = jsonToMap(cmd)
+        var via = "direct"
+        try {
+            Tasks.await(FirebaseFirestore.getInstance().document(target).update(mapOf("command" to map, "updatedOn" to FieldValue.serverTimestamp())), 10, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            val f = failOf(e)
+            if (f.code != BridgeRequest.E_DENIED || !BridgeRequest.viaShare(target)) throw f
+            postShare(target, cmd); via = "tvShare"     // a TV the parent controls through a share (Q7)
+        }
+        return JSONObject().put("id", cmd.getString("id")).put("sentAt", now).put("limitMs", cmd.opt("limitMs") ?: JSONObject.NULL).put("via", via)
+    }
+
+    private fun postShare(target: String, cmd: JSONObject) {
+        val user = FirebaseAuth.getInstance().currentUser ?: throw BridgeRequest.Fail(BridgeRequest.E_DENIED, "not signed in")
+        val jwt = Tasks.await(user.getIdToken(false), 15, TimeUnit.SECONDS).token ?: throw BridgeRequest.Fail(BridgeRequest.E_DENIED, "no token")
+        val c = URL(BridgeRequest.TV_SHARE_URL).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"; c.connectTimeout = 10_000; c.readTimeout = 15_000; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(BridgeRequest.shareBody(target, cmd, jwt).toString().toByteArray()) }
+            val code = c.responseCode
+            val body = (if (code >= 400) c.errorStream else c.inputStream)?.use { String(it.readBytes()) }.orEmpty()
+            if (code !in 200..299) throw BridgeRequest.Fail(if (code in 400..499) BridgeRequest.E_DENIED else BridgeRequest.E_ERROR,
+                runCatching { JSONObject(body).optString("error") }.getOrNull()?.ifEmpty { null } ?: "tvShare $code")
+        } catch (e: java.io.IOException) {
+            throw BridgeRequest.Fail(BridgeRequest.E_OFFLINE, "offline")
+        } finally { c.disconnect() }
+    }
+
+    private fun commandResult(p: JSONObject): JSONObject {
+        signedIn()
+        val target = BridgeRequest.target(p)
+        val id = p.optString("id").trim().ifEmpty { throw BridgeRequest.Fail(BridgeRequest.E_INVALID, "id is required") }
+        val doc = read(target).first ?: throw BridgeRequest.Fail(BridgeRequest.E_NOT_FOUND, "target not found")
+        return BridgeRequest.commandResult(doc.optJSONObject("status"), id)
+    }
+
+    private fun jsonToMap(o: JSONObject): Map<String, Any?> = o.keys().asSequence().associateWith { k -> unjson(o.get(k)) }
+    private fun unjson(v: Any?): Any? = when (v) {
+        JSONObject.NULL -> null
+        is JSONObject -> jsonToMap(v)
+        is org.json.JSONArray -> (0 until v.length()).map { unjson(v.get(it)) }
+        else -> v
     }
 
     private fun answer(result: String, reason: String) = Bundle().apply { putString("result", result); putString("reason", reason) }
