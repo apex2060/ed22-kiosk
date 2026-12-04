@@ -18,6 +18,8 @@ class KioskApp : Application() {
         // Before DeviceSync, so the first device-doc snapshot's policy.dns is applied at once (and offline boots re-apply the last one).
         DnsFilter.init(this)
         DeviceSync.init(this)
+        // Phone calls inside lock task: brings the in-call screen forward when a call rings or is placed (PhonePlan).
+        PhoneCalls.start(this)
         KioskWatchdog.schedule(this)
         // Keeps the process out of Android's cached (frozen / killable) state while the child is in another app.
         ReturnService.start(this)
