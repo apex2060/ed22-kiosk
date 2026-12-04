@@ -15,10 +15,11 @@ package org.ed22.kiosk
  */
 object PhonePlan {
     /**
-     * Telecom (the ACTION_CALL trampoline UserCallActivity) and the telephony app (emergency dialer, call setup screens).
-     * They have no launcher entry, so allowing them in lock task does not add anything a child can open.
+     * Telecom only (the ACTION_CALL trampoline UserCallActivity). `com.android.phone` is deliberately NOT here: it holds the exported
+     * RadioInfo / BandMode, SIM PIN, FDN, call-forwarding and voicemail settings screens, which would open inside lock task if the
+     * package were allowed (tested on the emulator). Calls do not need it: its ConnectionService is a service, not an activity.
      */
-    val CALL_SYSTEM: List<String> = listOf("com.android.server.telecom", "com.android.phone")
+    val CALL_SYSTEM: List<String> = listOf("com.android.server.telecom")
 
     /** Dialers whose launcher entry a parent may allow, when the system cannot be asked (see [dialers]). */
     val KNOWN_DIALERS: Set<String> = setOf(
@@ -26,8 +27,8 @@ object PhonePlan {
         "com.samsung.android.incallui", "com.android.incallui",
     )
 
-    /** Never added for calls, even if they register an InCallService (Bluetooth's, the "android" system package, SystemUI) or are blocked. */
-    val NEVER: Set<String> = EscapeGuard.ALWAYS_BLOCKED + setOf("android", "com.android.systemui", "com.android.bluetooth")
+    /** Never added for calls (also `com.android.phone`, see [CALL_SYSTEM]), even if they register an InCallService (Bluetooth's, the "android" system package, SystemUI) or are blocked. */
+    val NEVER: Set<String> = EscapeGuard.ALWAYS_BLOCKED + setOf("android", "com.android.systemui", "com.android.bluetooth", "com.android.phone")
 
     /** Every package that is a dialer or in-call UI: the default dialer, InCallService apps, and [KNOWN_DIALERS]. */
     fun dialers(defaultDialer: String?, inCallServices: Collection<String>): Set<String> =
@@ -39,7 +40,7 @@ object PhonePlan {
         hasTelephony && allowed.any { it in dialers }
 
     /**
-     * Packages added to the lock task allowlist for calls: none unless [phoneAllowed]; then Telecom and the phone app, the default
+     * Packages added to the lock task allowlist for calls: none unless [phoneAllowed]; then Telecom, the default
      * dialer and every InCallService app (the in-call screen may live in a different package than the launcher entry, e.g. Samsung).
      */
     fun lockTaskExtras(hasTelephony: Boolean, allowed: Collection<String>, defaultDialer: String?, inCallServices: Collection<String>): List<String> {

@@ -18,7 +18,7 @@ class PhonePlanTest {
 
     @Test fun allowedDialerBringsTelecomPhoneAndInCallUi() {
         val x = PhonePlan.lockTaskExtras(true, listOf("org.ed22.web22", aosp), aosp, listOf(aosp))
-        assertEquals(listOf("com.android.server.telecom", "com.android.phone", aosp), x)
+        assertEquals(listOf("com.android.server.telecom", aosp), x)
     }
 
     @Test fun samsungInCallUiInAnotherPackageIsAdded() {
@@ -41,7 +41,7 @@ class PhonePlanTest {
 
     @Test fun bluetoothAndTheSystemPackageNeverJoin() {
         val x = PhonePlan.lockTaskExtras(true, listOf(aosp), aosp, listOf("android", "com.android.bluetooth", "com.android.systemui", aosp))
-        assertEquals(listOf("com.android.server.telecom", "com.android.phone", aosp), x)
+        assertEquals(listOf("com.android.server.telecom", aosp), x)
         assertFalse(PhonePlan.phoneAllowed(true, listOf("android"), PhonePlan.dialers("android", emptyList())))
     }
 
@@ -56,5 +56,12 @@ class PhonePlanTest {
         assertTrue(PhonePlan.shouldShowInCall(2, true))
         assertFalse(PhonePlan.shouldShowInCall(1, false))
         assertFalse(PhonePlan.shouldShowInCall(2, false))
+    }
+
+    @Test fun telephonyAppNeverJoinsLockTask() {
+        // com.android.phone exports RadioInfo, SIM PIN, FDN and call settings screens; it must not be allowlisted for calls.
+        val x = PhonePlan.lockTaskExtras(true, listOf(aosp), aosp, listOf(aosp, "com.android.phone"))
+        assertFalse("com.android.phone" in x)
+        assertFalse("com.android.phone" in PhonePlan.lockTaskExtras(true, listOf("com.android.phone", aosp), null, emptyList()))
     }
 }
