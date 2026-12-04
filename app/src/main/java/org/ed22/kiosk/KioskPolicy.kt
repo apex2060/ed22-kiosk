@@ -100,6 +100,7 @@ object KioskPolicy {
             safely("auto time") { dpm.setAutoTimeRequired(admin, true) }
         }
         AUTO_GRANT.forEach { grantPermission(ctx, it) }
+        safely("call watcher") { PhoneCalls.start(ctx) } // READ_PHONE_STATE was just granted
         safely("accessibility allowlist") { allowShotService(ctx) }
         safely("screen lock token") { ScreenLock.ensureToken(ctx) }
         // 22 Text as the SMS app, stock SMS apps hidden only once it holds the role (SmsRolePlan).
@@ -127,7 +128,9 @@ object KioskPolicy {
         safely("lock task packages") {
             // Settings and Play services never get lock task, even if a parent allowed one (EscapeGuard.ALWAYS_BLOCKED).
             val packages = PlaySetupPlan.lockTaskPackages(
-                (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + EscapeGuard.lockTaskSafe(allowed)).distinct(),
+                (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + EscapeGuard.lockTaskSafe(allowed) +
+                    // Calls (PhonePlan): Telecom and the in-call UI, only while a phone app is allowed.
+                    runCatching { PhoneCalls.lockTaskExtras(ctx, allowed) }.getOrDefault(emptyList())).distinct(),
                 PlaySetup.isOpen(ctx), // only a parent's PIN-gated "Set up Google Play" window adds Play and Google services
             )
             dpm(ctx).setLockTaskPackages(admin(ctx), packages.toTypedArray())
