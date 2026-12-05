@@ -99,7 +99,8 @@ class MainActivity : AppCompatActivity() {
     private var lockSub: android.widget.TextView? = null
     private var timeBanner: View? = null
     private val hideTimeBanner = Runnable { removeTimeBanner() }
-    private var unreadBanner: android.widget.TextView? = null
+    private var unreadBanner: View? = null
+    private var unreadBannerText: android.widget.TextView? = null
     private var lockWifiCallback: ConnectivityManager.NetworkCallback? = null
     private val lockScreenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -792,46 +793,108 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Persistent Messages unread banner (Ed22 blue). Hidden at 0. Tappable: opens Messages when
-     * that app is allowed. Drawn over the home page and the lock cover; the status bar stays off.
+     * Persistent Messages unread banner: a rounded, semi-transparent black card with a margin. Tap opens
+     * Messages (when allowed); X or a swipe sideways/up dismisses it until a new message arrives
+     * ([UnreadBanner.shown]). Drawn over the home page and the lock cover; the status bar stays off.
      */
     fun refreshUnreadBanner() {
         if (Looper.myLooper() != Looper.getMainLooper()) { handler.post { refreshUnreadBanner() }; return }
         if (!::root.isInitialized || isDestroyed) return
         val state = UnreadStore.state
-        if (!UnreadBanner.visible(state)) {
+        if (!UnreadBanner.shown(state, UnreadStore.dismissedCount)) {
             removeUnreadBanner()
             return
         }
         val text = UnreadBanner.label(state)
         val existing = unreadBanner
         if (existing != null) {
-            if (existing.text?.toString() != text) existing.text = text
+            if (unreadBannerText?.text?.toString() != text) unreadBannerText?.text = text
             existing.bringToFront()
             return
         }
         val d = resources.displayMetrics.density
-        val banner = android.widget.TextView(this).apply {
+        val label = android.widget.TextView(this).apply {
             this.text = text
             textSize = 16f
             setTextColor(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((20 * d).toInt(), (14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt())
+        }
+        val close = android.widget.TextView(this).apply {
+            this.text = "\u2715"
+            textSize = 18f
+            setTextColor(android.graphics.Color.WHITE)
             gravity = android.view.Gravity.CENTER
-            setPadding((20 * d).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
-            setBackgroundColor(0xFF1E5AA8.toInt()) // Theme.Kiosk colorPrimary (Ed22 blue)
+            minWidth = (48 * d).toInt()
+            minHeight = (48 * d).toInt()
+            contentDescription = "Dismiss"
+            setOnClickListener { UnreadStore.dismiss(this@MainActivity) }
+        }
+        val banner = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 16 * d; setColor(0xCC000000.toInt()) }
             elevation = 10 * d
             isClickable = true
             isFocusable = true
             contentDescription = "Messages"
+            addView(label, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(close, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             setOnClickListener { openMessagesFromBanner() }
+            setOnTouchListener(bannerSwipe(d))
         }
-        root.addView(banner, FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP))
+        val m = (12 * d).toInt()
+        root.addView(banner, FrameLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP)
+            .apply { setMargins(m, m, m, m) })
         unreadBanner = banner
+        unreadBannerText = label
         banner.bringToFront()
+    }
+
+    /** Drag the banner sideways or up; past 1/3 of its width (or 48dp up) it slides out and dismisses. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun bannerSwipe(d: Float) = object : View.OnTouchListener {
+        var x0 = 0f; var y0 = 0f; var dragging = false
+        override fun onTouch(v: View, e: android.view.MotionEvent): Boolean {
+            val dx = e.rawX - x0
+            val dy = e.rawY - y0
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; dragging = false }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!dragging && (Math.abs(dx) > 12 * d || dy < -12 * d)) {
+                        dragging = true
+                        v.isPressed = false
+                        v.cancelLongPress()
+                    }
+                    if (dragging) {
+                        if (Math.abs(dx) >= -dy) { v.translationX = dx; v.translationY = 0f } else { v.translationY = minOf(0f, dy); v.translationX = 0f }
+                        v.alpha = 1f - minOf(0.7f, maxOf(Math.abs(v.translationX) / v.width.coerceAtLeast(1), -v.translationY / (v.height.coerceAtLeast(1) * 2f)))
+                        return true
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    dragging = false
+                    val out = e.actionMasked == android.view.MotionEvent.ACTION_UP &&
+                        (Math.abs(v.translationX) > v.width / 3f || v.translationY < -48 * d)
+                    if (out) {
+                        val tx = if (v.translationX == 0f) 0f else Math.signum(v.translationX) * v.width
+                        val ty = if (v.translationX == 0f) -(v.height + v.top).toFloat() else 0f
+                        v.animate().translationX(tx).translationY(ty).alpha(0f).setDuration(150)
+                            .withEndAction { UnreadStore.dismiss(this@MainActivity) }.start()
+                    } else {
+                        v.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(150).start()
+                    }
+                    return true
+                }
+            }
+            return false
+        }
     }
 
     private fun removeUnreadBanner() {
         val b = unreadBanner ?: return
         unreadBanner = null
+        unreadBannerText = null
         if (::root.isInitialized && b.parent === root) root.removeView(b)
     }
 
