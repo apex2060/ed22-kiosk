@@ -120,4 +120,50 @@ class BridgeRequestTest {
         val j = BridgeRequest.toJson(mapOf("a" to listOf(1, "x", null), "t" to java.util.Date(5))) { if (it is java.util.Date) it.time else it.toString() } as JSONObject
         assertEquals(5L, j.getLong("t")); assertEquals(3, j.getJSONArray("a").length()); assertTrue(j.getJSONArray("a").isNull(2)); assertEquals("x", j.getJSONArray("a").getString(1))
     }
+
+    // ---- AE-21 (Ryan t824u): the remote's keys through the TV doc, and its status ----
+
+    @Test fun remoteCommandsAreStampedAndPlain() {
+        for (type in listOf("key", "volume", "media", "home")) {
+            val c = BridgeRequest.stamp(JSONObject().put("target", "x").put("studentId", "k1").put("command", JSONObject().put("type", type).put("keys", JSONArray(listOf("DPAD_UP")))), "org.ed22.tvremote", now, null, null)
+            assertEquals(type, c.getString("type")); assertEquals(now.toString(), c.getString("id")); assertFalse(c.has("studentId")); assertFalse(c.has("limitMs"))
+        }
+        val c = BridgeRequest.stamp(JSONObject().put("command", JSONObject().put("type", "key").put("keys", JSONArray(listOf("BACK")))), "org.ed22.tvremote", now, null, null)
+        assertEquals("""["BACK"]""", c.getJSONArray("keys").toString())
+    }
+
+    @Test fun shareBodyKeepsOnlyWhatTvShareAccepts() {
+        fun fields(cmd: JSONObject) = BridgeRequest.shareBody("share/library/myItems/$tv", cmd, "jwt").getJSONObject("patch").getJSONObject("command").keySet()
+        val stamp = { o: JSONObject -> o.put("id", now.toString()).put("at", now).put("by", "app:org.ed22.tvremote").put("checkedBy", "x") }
+        assertEquals(setOf("id", "type", "keys"), fields(stamp(JSONObject().put("type", "key").put("keys", JSONArray(listOf("DPAD_UP"))))))
+        assertEquals(setOf("id", "type", "delta"), fields(stamp(JSONObject().put("type", "volume").put("delta", -1))))
+        assertEquals(setOf("id", "type", "mute"), fields(stamp(JSONObject().put("type", "volume").put("mute", true))))
+        assertEquals(setOf("id", "type", "level"), fields(stamp(JSONObject().put("type", "volume").put("level", 30))))
+        assertEquals(setOf("id", "type", "action"), fields(stamp(JSONObject().put("type", "media").put("action", "toggle"))))
+        assertEquals(setOf("id", "type", "text"), fields(stamp(JSONObject().put("type", "text").put("text", "hi"))))
+        assertEquals(setOf("id", "type", "on"), fields(stamp(JSONObject().put("type", "screen").put("on", true))))
+        assertEquals(setOf("id", "type"), fields(stamp(JSONObject().put("type", "home"))))
+        assertEquals(setOf("id", "type"), fields(stamp(JSONObject().put("type", "reboot").put("keys", "x"))))        // unknown to tvShare: nothing extra rides along
+        assertEquals(setOf("id", "type", "package", "limitMs", "studentId", "studentName"),
+            fields(stamp(JSONObject().put("type", "open").put("package", "a.b").put("limitMs", 5).put("studentId", "k1").put("studentName", "Ana"))))
+    }
+
+    @Test fun tvStatusIsAFixedSubset() {
+        val status = JSONObject("""{"lastSeen":1796436000000,"volume":40,"volumeFixed":false,"muted":true,"screenOn":true,"appVersion":"0.3.20",
+            "window":{"open":true,"until":1796439600000,"apps":["com.google.android.youtube.tv"]},"keyService":{"paired":true,"via":"adb","error":null},
+            "nowPlaying":{"state":"playing","title":"Song","artist":"A"},"childSession":{"active":true,"studentId":"k1"},
+            "remote":{"id":123,"ok":false,"why":"keys only work while a window is open","at":5},
+            "installedApps":[{"package":"x"}],"log":[{"why":"secret"}],"model":"BRAVIA","deviceOwner":true}""")
+        val o = BridgeRequest.tvStatus(status, false)
+        assertEquals(setOf("stale", "hasStatus", "lastSeen", "volume", "volumeFixed", "muted", "screenOn", "appVersion", "window", "keyService", "nowPlaying", "childSession", "remote"), o.keySet())
+        assertEquals(true, o.getJSONObject("window").getBoolean("open")); assertFalse(o.getJSONObject("window").has("apps"))
+        assertEquals(setOf("paired"), o.getJSONObject("keyService").keySet()); assertEquals(setOf("state", "title"), o.getJSONObject("nowPlaying").keySet())
+        assertEquals("123", o.getJSONObject("remote").getString("id")); assertEquals("keys only work while a window is open", o.getJSONObject("remote").getString("why"))
+        assertTrue(o.getBoolean("muted")); assertEquals(40, o.getInt("volume"))
+        val none = BridgeRequest.tvStatus(null, true)
+        assertEquals(setOf("stale", "hasStatus"), none.keySet()); assertFalse(none.getBoolean("hasStatus")); assertTrue(none.getBoolean("stale"))
+        assertTrue(BridgeRequest.parse(1, "getTvStatus", """{"target":"x"}""", null).type == BridgeRequest.GET_TV_STATUS)
+        val open = BridgeRequest.tvStatus(JSONObject("""{"window":{"open":false,"until":null}}"""), false)
+        assertTrue(open.getJSONObject("window").isNull("until"))
+    }
 }
