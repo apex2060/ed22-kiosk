@@ -17,6 +17,7 @@ import java.time.ZoneId
  *   getToolInstance {tool?, studentId?}   -> {toolId, studentId, name, archived, off, data, access}
  *   sendCommand {target, command, studentId?, tool?} -> {id, sentAt, limitMs, via}
  *   getCommandResult {target, id}         -> {state: waiting|ok|failed, why, childSession}
+ *   getTvStatus {target}                  -> a small, fixed part of the TV doc's `status` (see [tvStatus]); AE-21 (Ryan t824u)
  *   setToolFlag {name, value: boolean, tool?, studentId?} -> {tool, studentId, name, value, changed}
  *       a tool sets a boolean field on ITS OWN instance (`app:<callerPackage>`) for the CURRENT child only; contract / parent-owned fields
  *       ([RESERVED]) are refused. `leTrack: false` = "Little Explorer does not time this tool on the tablet" ([ToolTrack]).
@@ -31,9 +32,11 @@ object BridgeRequest {
     const val GET_TOOL_INSTANCE = "getToolInstance"
     const val SEND_COMMAND = "sendCommand"
     const val GET_COMMAND_RESULT = "getCommandResult"
+    /** AE-21 (Ryan t824u): the TV doc's status for the TV Remote's child screen (online, window, keys, volume, muted, childSession, last answer). */
+    const val GET_TV_STATUS = "getTvStatus"
     /** CA-12 follow-up: a tool sets a boolean flag on ITS OWN instance for the current child (e.g. `leTrack: false`, see [ToolTrack]). */
     const val SET_TOOL_FLAG = "setToolFlag"
-    val TYPES = setOf(GET_CURRENT_CHILD, GET_TOOL_INSTANCE, SEND_COMMAND, GET_COMMAND_RESULT, SET_TOOL_FLAG)
+    val TYPES = setOf(GET_CURRENT_CHILD, GET_TOOL_INSTANCE, SEND_COMMAND, GET_COMMAND_RESULT, GET_TV_STATUS, SET_TOOL_FLAG)
 
     /** Fields of a tool instance that belong to the contract, the parent or the hub: never writable through setToolFlag. */
     private val RESERVED = setOf("contract", "toolId", "studentId", "tool", "key", "title", "img", "item", "describe", "action", "usage", "progress",
@@ -60,6 +63,16 @@ object BridgeRequest {
     private val TYPE = Regex("^[A-Za-z][A-Za-z0-9_]{0,39}$")
     /** What tvShare tv.write accepts for a child open (its config); the rest of the stamp stays off that route. */
     private val SHARE_OPEN_KEYS = listOf("id", "type", "package", "limitMs", "studentId", "studentName")
+    /**
+     * AE-21: the remote's own commands (the same shapes /me sends, and tvShare's `command` check accepts) go through tvShare with
+     * exactly these fields: tvShare refuses any extra one (`at`, `by`...), so the stamp is left off. Unknown type -> id + type only,
+     * which tvShare refuses ("That command is not allowed.").
+     */
+    private val SHARE_FIELDS: Map<String, List<String>> = mapOf(
+        "open" to SHARE_OPEN_KEYS,
+        "key" to listOf("id", "type", "keys"), "text" to listOf("id", "type", "text"),
+        "volume" to listOf("id", "type", "delta", "mute", "level"), "media" to listOf("id", "type", "action"),
+        "screen" to listOf("id", "type", "on"), "home" to listOf("id", "type"), "reload" to listOf("id", "type"))
 
     class Fail(val code: String, message: String) : Exception(message)
 
@@ -218,8 +231,27 @@ object BridgeRequest {
     /** The tvShare tv.write body for a TV controlled through a share (only the fields tvShare accepts for a child open). */
     fun shareBody(target: String, command: JSONObject, jwt: String): JSONObject {
         val c = JSONObject()
-        for (k in SHARE_OPEN_KEYS) if (command.has(k)) c.put(k, command.get(k))
+        for (k in SHARE_FIELDS[command.optString("type")] ?: listOf("id", "type")) if (command.has(k)) c.put(k, command.get(k))
         return JSONObject().put("action", "tv.write").put("jwt", jwt).put("path", target).put("patch", JSONObject().put("command", c))
+    }
+
+    /**
+     * getTvStatus: only these parts of the TV doc's `status` go to the tool (never the apps list, log, model...): `lastSeen` (ms; the TV
+     * reports every few minutes, online = within 20 min), `window {open, until}` (keys run only while a window is open), `keyService
+     * {paired}` (false = the remote isn't set up on the TV), `volume`, `volumeFixed`, `muted`, `screenOn`, `appVersion`, `nowPlaying
+     * {state, title}`, `childSession`, `remote {id, ok, why, at}` (the TV's answer to the last command). [stale] = read from the
+     * cache while offline. Pure, JVM-tested.
+     */
+    fun tvStatus(status: JSONObject?, stale: Boolean): JSONObject {
+        val out = JSONObject().put("stale", stale).put("hasStatus", status != null)
+        if (status == null) return out
+        for (k in listOf("lastSeen", "volume", "volumeFixed", "muted", "screenOn", "appVersion")) if (status.has(k) && !status.isNull(k)) out.put(k, status.get(k))
+        status.optJSONObject("window")?.let { w -> out.put("window", JSONObject().put("open", w.optBoolean("open")).put("until", if (w.has("until") && !w.isNull("until")) w.get("until") else JSONObject.NULL)) }
+        status.optJSONObject("keyService")?.let { k -> if (k.has("paired")) out.put("keyService", JSONObject().put("paired", k.optBoolean("paired"))) }
+        status.optJSONObject("nowPlaying")?.let { n -> out.put("nowPlaying", JSONObject().put("state", n.optString("state")).put("title", n.optString("title").take(80))) }
+        status.optJSONObject("childSession")?.let { out.put("childSession", it) }
+        status.optJSONObject("remote")?.let { r -> out.put("remote", JSONObject().put("id", r.opt("id")?.toString() ?: "").put("ok", r.optBoolean("ok")).put("why", r.optString("why")).put("at", r.optLong("at"))) }
+        return out
     }
 
     /** getCommandResult from the target's `status` (null = not readable / no status yet). */

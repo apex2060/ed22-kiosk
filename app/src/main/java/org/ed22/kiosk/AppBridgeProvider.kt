@@ -196,6 +196,7 @@ class AppBridgeProvider : ContentProvider() {
                 BridgeRequest.GET_TOOL_INSTANCE -> toolInstance(ctx, caller, r.params)
                 BridgeRequest.SEND_COMMAND -> sendCommand(ctx, caller, r.params)
                 BridgeRequest.SET_TOOL_FLAG -> setToolFlag(ctx, caller, r.params)
+                BridgeRequest.GET_TV_STATUS -> tvStatus(r.params)
                 else -> commandResult(r.params)
             }, r.rid)
         } catch (f: BridgeRequest.Fail) {
@@ -326,6 +327,14 @@ class AppBridgeProvider : ContentProvider() {
         } catch (e: java.io.IOException) {
             throw BridgeRequest.Fail(BridgeRequest.E_OFFLINE, "offline")
         } finally { c.disconnect() }
+    }
+
+    /** AE-21 (Ryan t824u): the TV doc's status (a fixed subset, [BridgeRequest.tvStatus]); the same read as getCommandResult, read as the parent. */
+    private fun tvStatus(p: JSONObject): JSONObject {
+        signedIn()
+        val (doc, stale) = read(BridgeRequest.target(p))
+        if (doc == null) throw BridgeRequest.Fail(BridgeRequest.E_NOT_FOUND, "target not found")
+        return BridgeRequest.tvStatus(doc.optJSONObject("status"), stale)
     }
 
     private fun commandResult(p: JSONObject): JSONObject {

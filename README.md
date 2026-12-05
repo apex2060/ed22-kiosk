@@ -180,7 +180,12 @@ upload screenshots at all.
   `731057fb…`; Ed22 apps do not share one key). `status`, `putDay` and `putUnread` stay for listed apps (22 Text); `verifyParentPin` is open to any
   Ed22-key app with no listing, so a new Ed22 app can use it with no kiosk change.
 - **`request`** (v1, any Ed22-signed app, every type, no access table; `BridgeRequest`): `getCurrentChild`, `getToolInstance`, `sendCommand`,
-  `getCommandResult`, `setToolFlag`. **`leTrack`** (CA-12): a tool instance (`students/{sid}/team/portfolio/tools/app:<pkg>`) with
+  `getCommandResult`, `getTvStatus`, `setToolFlag`. **`sendCommand`** (AE-21, Ryan t824u) is also how the TV Remote's child screen presses
+  the TV's keys: `command {type:'key', keys:['DPAD_UP']}`, `volume {delta|mute}`, `media {action:'toggle'}`, `home` go to the TV doc's
+  `command` field exactly as /me does (as the parent; a TV the parent only controls through a share goes through tvShare `tv.write`, with
+  just the fields tvShare accepts for that type). **`getTvStatus {target}`** returns a fixed part of the TV doc's `status` (`lastSeen`, `window
+  {open, until}`, `keyService {paired}`, `volume`, `volumeFixed`, `muted`, `screenOn`, `appVersion`, `nowPlaying`, `childSession`, `remote`).
+  **`leTrack`** (CA-12): a tool instance (`students/{sid}/team/portfolio/tools/app:<pkg>`) with
   `leTrack: false` is a tool Little Explorer does not time: the tablet's own screen time in that app no longer counts against its limit
   (it is still recorded); other slots (a TV, via `elsewhere`) still count. Absent / true = timed as before. The tool sets it itself:
   `request setToolFlag {name:'leTrack', value:false}` (own `app:<callerPackage>` instance, current child only; contract and parent-owned
