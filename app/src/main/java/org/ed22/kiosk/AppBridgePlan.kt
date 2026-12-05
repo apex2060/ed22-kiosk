@@ -86,7 +86,7 @@ object AppBridgePlan {
             ),
             messagesPath = "private/22text/messages",
             messageKeys = setOf("v", "studentId", "date", "at", "installId", "logSeq", "dir", "contact", "others", "text",
-                "textTruncated", "codesRedacted", "status", "emergency", "attachments"),
+                "textTruncated", "codesRedacted", "status", "emergency", "attachments", "hiddenAt"),
             messageTtlDays = 45, // Ryan: "expire in 45 days"
         ),
     )

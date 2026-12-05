@@ -208,6 +208,13 @@ class AppBridgePlanTest {
         assertEquals(Web22Plan.DENIED, Web22Plan.resultFor(AppBridgePlan.WHY_TOO_LARGE))
     }
 
+    @Test fun messageDocKeepsHiddenAtWhenTheChildDeletedItFromTheScreen() {
+        val d = check(json = wire(messages = JSONArray().put(msg(7).put("hiddenAt", "2026-11-29T18:30:00Z").put("extra", "dropped")).put(msg(8))))!!.first!!
+        assertEquals("2026-11-29T18:30:00Z", d.messages[0].fields["hiddenAt"])                   // passed through as the app sent it
+        assertNull(d.messages[0].fields["extra"])                                                 // other unknown keys are still dropped
+        assertTrue(!d.messages[1].fields.containsKey("hiddenAt"))
+    }
+
     @Test fun messageDocsExpire45DaysAfterTheirAt() {
         assertEquals(45L, AppBridgePlan.TOOLS.single { it.pkg == "org.ed22.text22" }.messageTtlDays)
         val m = JSONArray().put(msg(1).put("at", "2026-11-29T17:00:00Z").put("expireAt", "2099-01-01T00:00:00Z"))
