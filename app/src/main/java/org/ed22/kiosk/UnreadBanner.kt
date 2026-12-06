@@ -23,6 +23,15 @@ object UnreadBanner {
 
     fun visible(state: State) = state.count > 0
 
+    /**
+     * Dismiss (X or swipe) remembers the count it hid. The banner stays hidden until the count rises above it
+     * (a new message). A lower count (mark-read) lowers the mark, so the next arrival shows it again.
+     */
+    fun shown(state: State, dismissedCount: Int) = visible(state) && state.count > dismissedCount
+
+    /** The dismissed mark after a new push: never above the current count. */
+    fun nextDismissed(state: State, dismissedCount: Int) = minOf(dismissedCount, state.count)
+
     /** Label on the banner. Never includes a message body. */
     fun label(state: State): String {
         if (state.count <= 0) return ""

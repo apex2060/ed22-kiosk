@@ -41,4 +41,31 @@ class UnreadBannerTest {
         assertFalse(UnreadBanner.label(s).contains("secret"))
         assertTrue(UnreadBanner.label(s).contains("Mom"))
     }
+
+    @Test fun dismissHidesUntilANewMessageArrives() {
+        val two = UnreadBanner.State(2, "Mom")
+        assertTrue(UnreadBanner.shown(two, 0))
+        // Child dismisses at 2: same count (repeat pushes on start) stays hidden.
+        var mark = 2
+        assertFalse(UnreadBanner.shown(two, mark))
+        mark = UnreadBanner.nextDismissed(two, mark)
+        assertFalse(UnreadBanner.shown(two, mark))
+        // New message raises the count: shown again.
+        val three = UnreadBanner.State(3, "Dad")
+        mark = UnreadBanner.nextDismissed(three, mark)
+        assertTrue(UnreadBanner.shown(three, mark))
+    }
+
+    @Test fun markReadLowersTheDismissMarkSoTheNextArrivalShows() {
+        var mark = 3
+        mark = UnreadBanner.nextDismissed(UnreadBanner.empty, mark)
+        assertEquals(0, mark)
+        val one = UnreadBanner.State(1, "Mom")
+        mark = UnreadBanner.nextDismissed(one, mark)
+        assertTrue(UnreadBanner.shown(one, mark))
+    }
+
+    @Test fun neverShownAtZero() {
+        assertFalse(UnreadBanner.shown(UnreadBanner.empty, 0))
+    }
 }
