@@ -40,7 +40,7 @@ object KioskConfig {
 
     val BRIDGE_ORIGIN_RULES = setOf("https://$TRUSTED_DOMAIN", "https://*.$TRUSTED_DOMAIN")
 
-    /** The parent menu opens after this many taps in the bottom-left corner. */
+    /** The Parent Menu PIN prompt opens after this many taps in the bottom-left corner. */
     const val CORNER_TAPS = 4
     const val CORNER_TAP_WINDOW_MS = 3000L
     const val CORNER_SIZE_DP = 80

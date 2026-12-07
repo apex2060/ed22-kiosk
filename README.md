@@ -3,7 +3,7 @@
 An Android kiosk app that locks a device to a full-screen browser starting at
 **https://us.ed22.org/mobile?headless=true**. It gives ed22.org pages a `window.kiosk` JavaScript API for
 system information and device features, can report every page visit to
-**https://us.ed22.org/me/history** (currently turned off), and hides a PIN-protected parent menu behind
+**https://us.ed22.org/me/history** (currently turned off), and hides a PIN-protected Parent Menu (and, behind it, the Service Menu) behind
 **4 quick taps in the bottom-left corner**. Navigation is the system navigation bar (Back and
 Home).
 
@@ -104,9 +104,9 @@ recents buttons will leave it. The PIN screen shows a warning in that case.
 
 ## The Service Menu
 
-Tap the **bottom-left corner 4 times within 3 seconds** (the target is about 80 dp square).
-Taps still reach the page, so the gesture never blocks the site. Enter the Service PIN (the PIN set on
-the tablet, formerly "parent PIN") to get:
+Tap the **bottom-left corner 4 times within 3 seconds** (the target is about 80 dp square) to open the
+Parent Menu PIN prompt, enter a single **0** and tap Unlock (no wrong-guess strike), then enter the Service PIN
+(the PIN set on the tablet, formerly "parent PIN") to get:
 
 | Option | What it does |
 | --- | --- |
@@ -125,12 +125,12 @@ the tablet, formerly "parent PIN") to get:
 
 ## The Parent Menu
 
-Tap the **bottom-right corner 4 times within 3 seconds** (locked or unlocked; taps still reach the page), or on the
-lock screen tap the **Wi-Fi** button, then **Parent Menu**, and enter the parent's ed22.org PIN
+Tap the **bottom-left corner 4 times within 3 seconds** (locked or unlocked; taps still reach the page, so the
+gesture never blocks the site), or on the lock screen tap the **Wi-Fi** button, then **Parent Menu**, and enter the parent's ed22.org PIN
 (`profile/{uid}.pin`, set in /me Personal Settings; checked like `verifyParentPin`, with the same wrong-guess
 lockout). It has only **Wi-Fi**, **Reload start page**, **Account** and **Updates** (the same actions as the
 Service Menu items). If no profile PIN is set, or it can't be read right now (offline), the Service PIN opens it. Entering a single **0** and
-pressing Unlock (no wrong-guess strike) switches to the Service PIN prompt, which opens the Service Menu.
+pressing Unlock (no wrong-guess strike) switches to the Service PIN prompt, which opens the Service Menu (the only way to it).
 
 Allowed apps are listed and opened by the ed22 page itself (the /mobile header apps icon) through `kiosk.apps.list()` / `kiosk.apps.launch()`.
 
@@ -608,7 +608,7 @@ policy: {
   then "This device is locked"). After 5 seconds with no touches the screen turns off for real
   (device-owner `lockNow`, not a black overlay), including while charging. The power button wakes
   back to that same lock screen. Tap-to-wake is only whatever the tablet already does; the app
-  cannot turn it on. Parent-menu corner taps and the PIN still work, including after wake, and the
+  cannot turn it on. Corner taps and the PIN still work, including after wake, and the
   screen is not put to sleep while a parent dialog is open. The Wi-Fi row opens a status box. When
   Wi-Fi is not on a network, that box also has Reconnect, which retries saved networks only (no
   network list or password) and pauses the 5 second timer while that attempt runs. Parent Menu

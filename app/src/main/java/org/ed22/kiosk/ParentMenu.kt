@@ -13,9 +13,10 @@ import androidx.appcompat.app.AlertDialog
 
 /**
  * Two PIN menus:
- *  - Service Menu (bottom-left corner taps): the on-device Service PIN ([PinStore]) and every option.
- *  - Parent Menu (bottom-right corner taps, or the Wi-Fi button on the lock screen): the signed-in parent's ed22.org PIN (`profile/{uid}.pin`, [ProfilePin])
- *    and only Wi-Fi, Reload, Account and Updates. Also bottom-right corner taps; there "0" + Unlock opens the Service PIN prompt. With no profile PIN set (or offline), the Service PIN opens it instead.
+ *  - Parent Menu (bottom-left corner taps, or the Wi-Fi button on the lock screen): the signed-in parent's ed22.org PIN
+ *    (`profile/{uid}.pin`, [ProfilePin]) and only Wi-Fi, Reload, Account and Updates. With no profile PIN set (or offline),
+ *    the Service PIN opens it instead.
+ *  - Service Menu: in the Parent Menu prompt, a lone "0" + Unlock opens the Service PIN prompt ([PinStore]); every option.
  */
 object ParentMenu {
     private const val PROMPT_TIMEOUT_MS = 30_000L

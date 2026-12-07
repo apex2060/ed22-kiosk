@@ -26,7 +26,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="This PIN unlocks the Service Menu. To open it, tap the bottom-left corner of the screen 4 times quickly." />
+            android:text="This PIN unlocks the Service Menu. To open it, tap the bottom-left corner of the screen 4 times quickly, enter 0 and tap Unlock, then enter this PIN." />
 
         <EditText
             android:id="@+id/pin"

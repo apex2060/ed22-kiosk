@@ -2,17 +2,15 @@ package org.ed22.kiosk
 
 import android.os.SystemClock
 
-/** Fires [onTriggered] after the required number of taps land in the bottom-left (or [right]: bottom-right) corner within the time window. */
+/** Fires [onTriggered] after the required number of taps land in the bottom-left corner within the time window. */
 class CornerTapDetector(
     private val sizePx: Float,
-    private val right: Boolean = false,
     private val onTriggered: () -> Unit,
 ) {
     private val taps = ArrayDeque<Long>()
 
-    fun onDown(x: Float, y: Float, viewWidth: Int, viewHeight: Int) {
-        val inX = if (right) x >= viewWidth - sizePx else x <= sizePx
-        if (!inX || y < viewHeight - sizePx) {
+    fun onDown(x: Float, y: Float, viewHeight: Int) {
+        if (x > sizePx || y < viewHeight - sizePx) {
             taps.clear()
             return
         }
