@@ -137,7 +137,7 @@ fun quoteWifi(value: String): String? {
     return "\"$value\""
 }
 
-/** The only control on the lock-screen Wi-Fi information box. */
+/** The lock-screen Wi-Fi box button that opens the Parent Menu (profile PIN; [ParentMenu.promptParent]). */
 const val PARENT_MENU_BUTTON = "Parent Menu"
 
 fun wifiInfoActions(): List<String> = listOf(PARENT_MENU_BUTTON)
@@ -154,7 +154,10 @@ enum class ParentPinResult { Missing, Lockout, Cancel, Wrong, Ok }
  */
 fun parentMenuGranted(result: ParentPinResult): Boolean = result == ParentPinResult.Ok
 
-enum class PinPromptOutcome { Granted, Empty, Wrong, Locked }
+enum class PinPromptOutcome { Granted, Empty, Wrong, Locked, Service }
+
+/** In the Parent Menu prompt, a single "0" + Unlock switches to the Service PIN prompt (no strike; never a real PIN, those are 4 to 8 digits). */
+fun switchesToServicePin(typed: String): Boolean = typed == "0"
 
 /** What the parent PIN prompt does after Unlock. Only a verified PIN ([PinStore.Check.OK]) opens the parent menu. */
 fun pinPromptOutcome(typed: String, check: PinStore.Check): PinPromptOutcome = when {

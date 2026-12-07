@@ -61,7 +61,7 @@ class ScreenshotSetupTest {
         assertEquals(ScreenshotSetupPlan.Phase.FAILED, fail.phase)
         assertFalse(fail.ok)
         assertEquals(ScreenshotSetupPlan.WHY_NO_PIN, fail.why)
-        assertEquals("No parent PIN is set", fail.why)
+        assertEquals("No Service PIN is set", fail.why)
         assertFalse(ScreenshotSetupPlan.blocksLeave(fail))
         assertFalse(ScreenshotSetupPlan.pinTimeoutDue(fail, now + ScreenshotSetupPlan.PIN_MS))
     }
@@ -205,7 +205,7 @@ class ScreenshotSetupTest {
     }
 
     @Test fun whyCodes() {
-        assertEquals("No parent PIN is set", ScreenshotSetupPlan.WHY_NO_PIN)
+        assertEquals("No Service PIN is set", ScreenshotSetupPlan.WHY_NO_PIN)
         assertEquals("Setup timed out; start it again from the device manager", ScreenshotSetupPlan.WHY_TIMEOUT)
         assertEquals("Could not turn on full screen (the tablet may be blocking Accessibility for this app)", ScreenshotSetupPlan.WHY_BLOCKED)
     }

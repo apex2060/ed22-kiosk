@@ -41,7 +41,7 @@ class PinSetupActivity : AppCompatActivity() {
         EscapeGuard.hardenSecretField(pin)
         EscapeGuard.hardenSecretField(confirm)
         val error = findViewById<TextView>(R.id.error)
-        if (changing) findViewById<TextView>(R.id.title).text = "Change parent PIN"
+        if (changing) findViewById<TextView>(R.id.title).text = "Change Service PIN"
         if (!KioskPolicy.isDeviceOwner(this)) findViewById<View>(R.id.owner_warning).visibility = View.VISIBLE
 
         fun save() {
@@ -58,7 +58,7 @@ class PinSetupActivity : AppCompatActivity() {
                 return
             }
             PinStore.setPin(this, a)
-            Toast.makeText(this, "Parent PIN saved", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Service PIN saved", Toast.LENGTH_SHORT).show()
             if (changing) return finish()
             // Full-screen screenshots are turned on only after the parent PIN on the /mobile setup page
             // (kiosk.setupScreenshots.tryGrant). Do not enable silently from first-run PIN setup.

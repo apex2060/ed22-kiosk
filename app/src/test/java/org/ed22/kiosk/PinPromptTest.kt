@@ -38,6 +38,11 @@ class PinPromptTest {
         assertEquals(PinPromptOutcome.Wrong, pinPromptOutcome("1111", PinStore.Check.WRONG))
         assertEquals(PinPromptOutcome.Locked, pinPromptOutcome("1111", PinStore.Check.LOCKED))
         assertEquals(PinPromptOutcome.Locked, pinPromptOutcome("4821", PinStore.Check.LOCKED))
+        // Parent Menu prompt: only a lone "0" switches to the Service PIN prompt.
+        assertEquals(true, switchesToServicePin("0"))
+        assertEquals(false, switchesToServicePin("00"))
+        assertEquals(false, switchesToServicePin("0000"))
+        assertEquals(false, switchesToServicePin(""))
     }
 
     @Test

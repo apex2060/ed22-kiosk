@@ -152,7 +152,7 @@ object LockWifiDialog {
         parent.setOnClickListener {
             stopAttempt(success = false, reportFailure = false)
             current?.dismiss()
-            ParentMenu.prompt(activity)
+            ParentMenu.promptParent(activity)
         }
         val buttons = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -207,7 +207,7 @@ object LockWifiDialog {
         }
     }
 
-    /** Join and radio controls. Only the unlocked parent menu calls this. */
+    /** Join and radio controls. Only the unlocked Service Menu or Parent Menu calls this. */
     fun showParentControls(activity: MainActivity) {
         if (activity.isDestroyed) return
         activity.parentDialogShown()
