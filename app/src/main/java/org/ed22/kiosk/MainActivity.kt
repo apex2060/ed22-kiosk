@@ -87,7 +87,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var bridge: KioskBridge
     private lateinit var cornerTaps: CornerTapDetector
-    private lateinit var parentCornerTaps: CornerTapDetector
     private var hasFocus = false
     private val handler = Handler(Looper.getMainLooper())
     private var lockOverlay: View? = null
@@ -233,10 +232,10 @@ class MainActivity : AppCompatActivity() {
         refreshUnreadBanner()
         // Native Apps button removed (2026-11-02): /mobile shows its own apps icon. addAppsButton() kept unused.
 
-        val cornerPx = KioskConfig.CORNER_SIZE_DP * resources.displayMetrics.density
-        // Bottom-left: Service Menu. Bottom-right: Parent Menu (profile PIN; "0" switches to the Service PIN).
-        cornerTaps = CornerTapDetector(cornerPx) { ParentMenu.prompt(this) }
-        parentCornerTaps = CornerTapDetector(cornerPx, right = true) { ParentMenu.promptParent(this) }
+        // Bottom-left corner taps: the Parent Menu PIN (profile PIN; a lone "0" + Unlock switches to the Service PIN).
+        cornerTaps = CornerTapDetector(KioskConfig.CORNER_SIZE_DP * resources.displayMetrics.density) {
+            ParentMenu.promptParent(this)
+        }
         configureWebView()
         bridge = KioskBridge(this)
         bridge.install(webView)
@@ -573,8 +572,7 @@ class MainActivity : AppCompatActivity() {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && RingDevice.onTouch()) return true
         // Watch for the parent gesture without stealing the touch from the page.
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::cornerTaps.isInitialized) {
-            cornerTaps.onDown(ev.x, ev.y, window.decorView.width, window.decorView.height)
-            parentCornerTaps.onDown(ev.x, ev.y, window.decorView.width, window.decorView.height)
+            cornerTaps.onDown(ev.x, ev.y, window.decorView.height)
         }
         if (lockOverlay != null) applyLockIdle(lockIdle.touch(SystemClock.uptimeMillis()))
         return super.dispatchTouchEvent(ev)
