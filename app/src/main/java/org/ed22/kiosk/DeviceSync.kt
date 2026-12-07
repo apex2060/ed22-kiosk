@@ -519,7 +519,7 @@ object DeviceSync {
         val from = if (s.why == "extra") maxOf(now, s.until ?: now) else now
         val until = from + forMs
         prefs(ctx).edit().putString(KEY_LOCAL_EXTRA, JSONObject().put("sid", sid).put("until", until).toString()).commit()
-        KioskLog.add(ctx, "deviceTime", "Parent PIN: 30 more minutes for $sid until ${Date(until)}")
+        KioskLog.add(ctx, "deviceTime", "Service PIN: 30 more minutes for $sid until ${Date(until)}")
         enforce(ctx)
         reportSoon()
         return until

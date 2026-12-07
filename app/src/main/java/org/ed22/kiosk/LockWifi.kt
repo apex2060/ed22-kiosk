@@ -137,7 +137,7 @@ fun quoteWifi(value: String): String? {
     return "\"$value\""
 }
 
-/** The only control on the lock-screen Wi-Fi information box. */
+/** The lock-screen Wi-Fi box button that opens the Parent Menu (profile PIN; [ParentMenu.promptParent]). */
 const val PARENT_MENU_BUTTON = "Parent Menu"
 
 fun wifiInfoActions(): List<String> = listOf(PARENT_MENU_BUTTON)

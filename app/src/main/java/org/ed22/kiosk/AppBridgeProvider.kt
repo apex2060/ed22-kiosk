@@ -154,36 +154,8 @@ class AppBridgeProvider : ContentProvider() {
      * can't dodge the strike count.
      */
     private fun verifyParentPin(ctx: Context, extras: Bundle?): Bundle {
-        val a = synchronized(pinLock) {
-            ProfilePinCheck.verify(extras?.getString("pin"), profileSource, PinAttempts(ctx), System.currentTimeMillis())
-        }
+        val a = ProfilePin.verify(ctx, extras?.getString("pin"))
         return Bundle().apply { putString("result", a.result); putLong("lockedForMs", a.lockedForMs) }
-    }
-
-    private val pinLock = Any()
-
-    /** The kiosk's own Firebase session reads its own profile doc (rules: a uid may read profile/{uid}). */
-    private val profileSource = object : ProfilePinCheck.Source {
-        override fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid
-        override fun read(uid: String): ProfilePinCheck.Read = try {
-            val snap = Tasks.await(FirebaseFirestore.getInstance().collection("profile").document(uid).get(Source.SERVER), 10, TimeUnit.SECONDS)
-            if (snap.exists() && snap.contains("pin")) ProfilePinCheck.Read.Pin(snap.get("pin")) else ProfilePinCheck.Read.None
-        } catch (e: Exception) {
-            val fe = (e.cause as? FirebaseFirestoreException) ?: (e as? FirebaseFirestoreException)
-            if (fe?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) ProfilePinCheck.Read.None else ProfilePinCheck.Read.Error
-        }
-    }
-
-    /** The bridge's own wrong-guess counter (private prefs), apart from the Parent Menu's. */
-    private class PinAttempts(ctx: Context) : ProfilePinCheck.Attempts {
-        private val p = ctx.getSharedPreferences("bridge_pin_attempts", Context.MODE_PRIVATE)
-        override fun lockedForMs(now: Long) = (p.getLong("locked_until", 0) - now).coerceAtLeast(0)
-        override fun state() = PinStore.Attempts(p.getInt("failures", 0), p.getInt("lockouts", 0))
-        override fun save(state: PinStore.Attempts, lockedUntil: Long) {
-            val e = p.edit().putInt("failures", state.failures).putInt("lockouts", state.lockouts)
-            if (lockedUntil > 0) e.putLong("locked_until", lockedUntil)
-            e.commit()
-        }
     }
 
     // ---------------------------------------------------------------- request v1 (CA-12; BridgeRequest)

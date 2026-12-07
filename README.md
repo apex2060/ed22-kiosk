@@ -10,7 +10,8 @@ Home).
 ## Contents
 
 - [Installing on a device](#installing-on-a-device)
-- [The parent menu](#the-parent-menu)
+- [The Service Menu](#the-service-menu)
+- [The Parent Menu](#the-parent-menu)
 - [Navigation](#navigation)
 - [Browsing and history reporting](#browsing-and-history-reporting)
 - [The `kiosk.*` JavaScript API](#the-kiosk-javascript-api)
@@ -34,7 +35,7 @@ be set on a device with **no accounts on it**, so start from a fresh or factory-
 4. **Scan the setup QR code** (`ed22-kiosk-setup.png`). The device downloads the latest
    Little Explorer from GitHub Releases, checks its signing certificate, and makes it **device owner**.
    Accept the prompts. There is no Google account step.
-5. When setup ends, Little Explorer opens. **Set the parent PIN**, and the device locks into the kiosk.
+5. When setup ends, Little Explorer opens. **Set the Service PIN**, and the device locks into the kiosk.
 
 The setup QR code holds this JSON (regenerate the PNG with any QR tool if it changes):
 
@@ -77,7 +78,7 @@ does nothing: factory reset it first.
    ```
    Without this, Take screenshot in the device manager shows only Little Explorer's own window,
    unless the accessibility service was already turned on.
-6. Open **Little Explorer**. Set the parent PIN (4 to 8 digits). The device locks into the kiosk
+6. Open **Little Explorer**. Set the Service PIN (4 to 8 digits). The device locks into the kiosk
    and opens https://us.ed22.org/mobile?headless=true.
 7. (Optional) Leave USB debugging on so you can push updates with adb later. Kids can't reach
    Settings from the kiosk, so it is safe to keep.
@@ -101,10 +102,11 @@ must have a higher `versionCode`.
 If you skip step 4 the app still runs, but it is just a full-screen browser: the home and
 recents buttons will leave it. The PIN screen shows a warning in that case.
 
-## The parent menu
+## The Service Menu
 
 Tap the **bottom-left corner 4 times within 3 seconds** (the target is about 80 dp square).
-Taps still reach the page, so the gesture never blocks the site. Enter the parent PIN to get:
+Taps still reach the page, so the gesture never blocks the site. Enter the Service PIN (the PIN set on
+the tablet, formerly "parent PIN") to get:
 
 | Option | What it does |
 | --- | --- |
@@ -116,10 +118,17 @@ Taps still reach the page, so the gesture never blocks the site. Enter the paren
 | Wi-Fi | Joins or turns Wi-Fi on from inside the kiosk. Shown only after the parent PIN. |
 | Open Wi-Fi settings | Exits kiosk mode and opens Wi-Fi settings. |
 | Reload start page | Goes back to https://us.ed22.org/mobile?headless=true. |
-| Change PIN | Sets a new parent PIN. |
+| Change Service PIN | Sets a new Service PIN. |
 | Updates | Shows the installed version, the last update check and its result, with a **Check for updates now** button. |
 | Account | Shows the signed-in Firebase uid, the device doc id, the listener status (including errors such as `PERMISSION_DENIED`), the apps allowed right now and the web filter mode, with a **Sign out** button. Sign out does not turn off House of Learning. |
 | Remove kiosk lock | Removes device-owner status so the app can be uninstalled. Locking again needs a factory reset. |
+
+## The Parent Menu
+
+On the lock screen, tap the **Wi-Fi** button, then **Parent Menu**, and enter the parent's ed22.org PIN
+(`profile/{uid}.pin`, set in /me Personal Settings; checked like `verifyParentPin`, with the same wrong-guess
+lockout). It has only **Wi-Fi**, **Reload start page**, **Account** and **Updates** (the same actions as the
+Service Menu items). If no profile PIN is set, or it can't be read right now (offline), the Service PIN opens it.
 
 Allowed apps are listed and opened by the ed22 page itself (the /mobile header apps icon) through `kiosk.apps.list()` / `kiosk.apps.launch()`.
 
@@ -601,7 +610,7 @@ policy: {
   screen is not put to sleep while a parent dialog is open. The Wi-Fi row opens a status box. When
   Wi-Fi is not on a network, that box also has Reconnect, which retries saved networks only (no
   network list or password) and pauses the 5 second timer while that attempt runs. Parent Menu
-  asks for the existing parent PIN and opens the parent menu only when that PIN matches.
+  asks for the parent's ed22.org PIN and opens [the Parent Menu](#the-parent-menu) only when it matches.
   Unlocked, the screen stays as before
   (including staying on while plugged in).
 - **`command`**: runs once per `id` (the last handled id is remembered on the device, including

@@ -11,32 +11,77 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 
-/** The PIN prompt and parent menu opened by tapping the bottom-left corner. */
+/**
+ * Two PIN menus:
+ *  - Service Menu (bottom-left corner taps): the on-device Service PIN ([PinStore]) and every option.
+ *  - Parent Menu (Wi-Fi button on the lock screen): the signed-in parent's ed22.org PIN (`profile/{uid}.pin`, [ProfilePin])
+ *    and only Wi-Fi, Reload, Account and Updates. With no profile PIN set (or offline), the Service PIN opens it instead.
+ */
 object ParentMenu {
     private const val PROMPT_TIMEOUT_MS = 30_000L
 
-    /** The PIN prompt; on a correct PIN [onGranted] runs (the Parent menu by default). */
+    /** The Service PIN prompt; on a correct PIN [onGranted] runs (the Service Menu by default). */
     fun prompt(activity: MainActivity, onGranted: (MainActivity) -> Unit = ::showMenu) {
         when (parentPromptKind(PinStore.hasPin(activity), PinStore.lockoutRemainingMs(activity))) {
             ParentPinResult.Missing -> {
-                toast(activity, "No parent PIN is set.")
+                toast(activity, "No Service PIN is set.")
                 return
             }
             ParentPinResult.Lockout -> {
-                val locked = PinStore.lockoutRemainingMs(activity)
-                toast(activity, "Too many wrong PINs. Try again in ${(locked + 999) / 1000} seconds.")
+                lockedToast(activity, PinStore.lockoutRemainingMs(activity))
                 return
             }
             else -> Unit
         }
+        pinDialog(activity, "Service Menu", "Service PIN", onGranted) { typed, done ->
+            // Fail closed: anything but a verified PIN keeps the prompt (and the kiosk) where it is.
+            val check = runCatching { PinStore.verify(activity, typed) }.getOrDefault(PinStore.Check.WRONG)
+            done(pinPromptOutcome(typed, check), PinStore.lockoutRemainingMs(activity))
+        }
+    }
+
+    /** The Parent Menu prompt: the parent's ed22.org profile PIN (read off the main thread), else the Service PIN when none is set or it can't be read. */
+    fun promptParent(activity: MainActivity) {
+        pinDialog(activity, "Parent Menu", "Parent PIN", ::showParentMenu) { typed, done ->
+            Thread {
+                val a = runCatching { ProfilePin.verify(activity.applicationContext, typed) }
+                    .getOrDefault(AppBridgePlan.PinAnswer(AppBridgePlan.PIN_ERROR))
+                val result: Pair<PinPromptOutcome?, Long> = when (a.result) {
+                    AppBridgePlan.PIN_OK -> PinPromptOutcome.Granted to 0L
+                    AppBridgePlan.PIN_LOCKED -> PinPromptOutcome.Locked to a.lockedForMs
+                    AppBridgePlan.PIN_WRONG -> (if (typed.isEmpty()) PinPromptOutcome.Empty else PinPromptOutcome.Wrong) to 0L
+                    else -> {
+                        // No profile PIN (or it couldn't be read now, e.g. offline): the Service PIN opens it.
+                        val check = runCatching { PinStore.verify(activity, typed) }.getOrDefault(PinStore.Check.WRONG)
+                        val o = pinPromptOutcome(typed, check)
+                        val unread = a.result != AppBridgePlan.PIN_NONE && o == PinPromptOutcome.Wrong
+                        (if (unread) null else o) to PinStore.lockoutRemainingMs(activity)
+                    }
+                }
+                activity.runOnUiThread { done(result.first, result.second) }
+            }.start()
+        }
+    }
+
+    /**
+     * The shared PIN dialog. [check] gets the typed PIN and calls back (on the main thread) with the outcome and,
+     * when locked, the ms left; a null outcome means the PIN couldn't be checked right now.
+     */
+    private fun pinDialog(
+        activity: MainActivity,
+        title: String,
+        hint: String,
+        onGranted: (MainActivity) -> Unit,
+        check: (String, (PinPromptOutcome?, Long) -> Unit) -> Unit,
+    ) {
         val input = EditText(activity).apply {
             inputType = EscapeGuard.PIN_INPUT_TYPE
-            hint = "Parent PIN"
+            this.hint = hint
             filters = arrayOf(InputFilter.LengthFilter(8))
             EscapeGuard.hardenSecretField(this)
         }
         val dialog = AlertDialog.Builder(activity)
-            .setTitle("Parent menu")
+            .setTitle(title)
             .setView(padded(activity, input))
             .setPositiveButton("Unlock", null)
             .setNegativeButton("Cancel", null)
@@ -46,24 +91,29 @@ object ParentMenu {
             input.requestFocus()
             val unlock = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             unlock.setOnClickListener {
-                val typed = input.text.toString()
-                // Fail closed: anything but a verified PIN keeps the prompt (and the kiosk) where it is.
-                val check = runCatching { PinStore.verify(activity, typed) }.getOrDefault(PinStore.Check.WRONG)
-                when (pinPromptOutcome(typed, check)) {
-                    PinPromptOutcome.Granted -> {
-                        dialog.dismiss()
-                        onGranted(activity)
-                    }
-                    PinPromptOutcome.Empty -> input.error = "Enter the parent PIN"
-                    PinPromptOutcome.Wrong -> {
-                        input.text.clear()
-                        input.error = "Wrong PIN"
-                    }
-                    PinPromptOutcome.Locked -> {
-                        input.text.clear()
-                        val secs = (PinStore.lockoutRemainingMs(activity) + 999) / 1000
-                        dialog.dismiss()
-                        toast(activity, "Too many wrong PINs. Try again in $secs seconds.")
+                unlock.isEnabled = false
+                check(input.text.toString()) { outcome, lockedMs ->
+                    unlock.isEnabled = true
+                    if (!dialog.isShowing) return@check
+                    when (outcome) {
+                        PinPromptOutcome.Granted -> {
+                            dialog.dismiss()
+                            onGranted(activity)
+                        }
+                        PinPromptOutcome.Empty -> input.error = "Enter the $hint"
+                        PinPromptOutcome.Wrong -> {
+                            input.text.clear()
+                            input.error = "Wrong PIN"
+                        }
+                        PinPromptOutcome.Locked -> {
+                            input.text.clear()
+                            dialog.dismiss()
+                            lockedToast(activity, lockedMs)
+                        }
+                        null -> {
+                            input.text.clear()
+                            input.error = "Couldn't check your ed22.org PIN (offline?). The Service PIN works too."
+                        }
                     }
                 }
             }
@@ -71,6 +121,25 @@ object ParentMenu {
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dialog.present(activity) { input.removeCallbacks(timeout) }
         input.postDelayed(timeout, PROMPT_TIMEOUT_MS)
+    }
+
+    private fun lockedToast(activity: MainActivity, lockedMs: Long) =
+        toast(activity, "Too many wrong PINs. Try again in ${(lockedMs + 999) / 1000} seconds.")
+
+    /** The parent's short menu: the same actions as the Service Menu's Wi-Fi, Reload, Account and Updates items. */
+    private fun showParentMenu(activity: MainActivity) {
+        val items = listOf<Pair<String, () -> Unit>>(
+            "Wi-Fi" to { LockWifiDialog.showParentControls(activity) },
+            "Reload start page" to { activity.goHome() },
+            "Account" to { showAccount(activity) },
+            "Updates (${BuildConfig.VERSION_NAME})" to { showUpdates(activity) },
+        )
+        AlertDialog.Builder(activity)
+            .setTitle("Parent Menu")
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+            .setNegativeButton("Close", null)
+            .create()
+            .present(activity)
     }
 
     private fun showMenu(activity: MainActivity) {
@@ -83,7 +152,7 @@ object ParentMenu {
             "Exit kiosk mode" to { exit(activity, null, ParentPause.Kind.EXIT) },
             HolVisit.visiting(activity).takeIf { it }?.let {
                 "House of Learning: end visit now" to {
-                    HolVisit.end(activity, "parent menu")
+                    HolVisit.end(activity, "service menu")
                     toast(activity, "Visit ended.")
                 }
             },
@@ -94,7 +163,7 @@ object ParentMenu {
             "Wi-Fi" to { LockWifiDialog.showParentControls(activity) },
             "Open Wi-Fi settings" to { exit(activity, Intent(Settings.ACTION_WIFI_SETTINGS), ParentPause.Kind.SETTINGS) },
             "Reload start page" to { activity.goHome() },
-            "Change PIN" to {
+            "Change Service PIN" to {
                 activity.startActivity(Intent(activity, PinSetupActivity::class.java).putExtra(PinSetupActivity.EXTRA_CHANGE, true))
             },
             ScreenLock.isSecure(activity).takeIf { it }?.let { "Remove phone screen lock" to { removeScreenLock(activity) } },
@@ -103,7 +172,7 @@ object ParentMenu {
             "Remove kiosk lock (allow uninstall)" to { confirmRemove(activity) },
         )
         AlertDialog.Builder(activity)
-            .setTitle("Parent menu")
+            .setTitle("Service Menu")
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
             .setNegativeButton("Close", null)
             .create()
@@ -112,7 +181,7 @@ object ParentMenu {
 
     /** Clears a phone PIN/pattern/password set behind the kiosk (only possible once the reset token is active). */
     private fun removeScreenLock(activity: MainActivity) {
-        val r = ScreenLock.clear(activity, "parent menu")
+        val r = ScreenLock.clear(activity, "service menu")
         toast(activity, if (r.ok) "Phone screen lock removed." else "Could not remove the screen lock: ${r.why}")
         DeviceSync.reportStatus(activity)
     }
@@ -126,7 +195,7 @@ object ParentMenu {
         if (HolDevice.on(activity)) {
             confirm(activity, "Turn off House of Learning?",
                 "This tablet will leave the house list until you register it again.") {
-                if (HolVisit.visiting(activity)) HolVisit.end(activity, "parent menu")
+                if (HolVisit.visiting(activity)) HolVisit.end(activity, "service menu")
                 HolDevice.setOn(activity, false)
                 toast(activity, "House of Learning is off.")
             }
@@ -134,7 +203,7 @@ object ParentMenu {
             confirm(activity, "Turn this tablet into a House of Learning device?",
                 "Any personal account on this tablet will be signed out. Visitors can use Quick Connect. " +
                     "The house will see the child's name and what they have open, not screenshots.") {
-                if (HolVisit.visiting(activity)) HolVisit.end(activity, "parent menu")
+                if (HolVisit.visiting(activity)) HolVisit.end(activity, "service menu")
                 HolDevice.setOn(activity, true)
                 toast(activity, "House of Learning is on.")
                 promptPair(activity)
@@ -194,7 +263,7 @@ object ParentMenu {
 
     /** Keeps hol.on and the group path. Ends a visit first so a signed-out device is not mid-session. */
     private fun signOutAccount(activity: MainActivity) {
-        if (HolVisit.visiting(activity)) HolVisit.end(activity, "parent menu")
+        if (HolVisit.visiting(activity)) HolVisit.end(activity, "service menu")
         DeviceSync.signOut()
         toast(activity, if (HolDevice.on(activity)) "Signed out. House of Learning stays on." else "Signed out.")
     }
@@ -286,7 +355,7 @@ object ParentMenu {
      */
     private fun exit(activity: MainActivity, then: Intent?, kind: ParentPause.Kind) {
         KioskPolicy.release(activity, kind)
-        KioskLog.add(activity, "parentPause", "Parent PIN: ${if (kind == ParentPause.Kind.EXIT) "exit kiosk mode" else "settings"} pause" +
+        KioskLog.add(activity, "parentPause", "Service PIN: ${if (kind == ParentPause.Kind.EXIT) "exit kiosk mode" else "settings"} pause" +
             (then?.action?.let { " ($it)" } ?: ""))
         val next = then ?: systemLauncher(activity)
         val opened = next != null && runCatching { activity.startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess

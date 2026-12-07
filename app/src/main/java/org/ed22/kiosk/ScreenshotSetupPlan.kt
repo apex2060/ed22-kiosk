@@ -16,7 +16,7 @@ object ScreenshotSetupPlan {
     const val STEPS_MS = ParentPause.SETTINGS_MAX_MS
     const val WAKE_MS = 3_000L
 
-    const val WHY_NO_PIN = "No parent PIN is set"
+    const val WHY_NO_PIN = "No Service PIN is set"
     const val WHY_TIMEOUT = "Setup timed out; start it again from the device manager"
     const val WHY_BLOCKED = "Could not turn on full screen (the tablet may be blocking Accessibility for this app)"
 
