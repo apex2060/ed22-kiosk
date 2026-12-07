@@ -154,7 +154,10 @@ enum class ParentPinResult { Missing, Lockout, Cancel, Wrong, Ok }
  */
 fun parentMenuGranted(result: ParentPinResult): Boolean = result == ParentPinResult.Ok
 
-enum class PinPromptOutcome { Granted, Empty, Wrong, Locked }
+enum class PinPromptOutcome { Granted, Empty, Wrong, Locked, Service }
+
+/** In the Parent Menu prompt, a single "0" + Unlock switches to the Service PIN prompt (no strike; never a real PIN, those are 4 to 8 digits). */
+fun switchesToServicePin(typed: String): Boolean = typed == "0"
 
 /** What the parent PIN prompt does after Unlock. Only a verified PIN ([PinStore.Check.OK]) opens the parent menu. */
 fun pinPromptOutcome(typed: String, check: PinStore.Check): PinPromptOutcome = when {

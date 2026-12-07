@@ -14,8 +14,8 @@ import androidx.appcompat.app.AlertDialog
 /**
  * Two PIN menus:
  *  - Service Menu (bottom-left corner taps): the on-device Service PIN ([PinStore]) and every option.
- *  - Parent Menu (Wi-Fi button on the lock screen): the signed-in parent's ed22.org PIN (`profile/{uid}.pin`, [ProfilePin])
- *    and only Wi-Fi, Reload, Account and Updates. With no profile PIN set (or offline), the Service PIN opens it instead.
+ *  - Parent Menu (bottom-right corner taps, or the Wi-Fi button on the lock screen): the signed-in parent's ed22.org PIN (`profile/{uid}.pin`, [ProfilePin])
+ *    and only Wi-Fi, Reload, Account and Updates. Also bottom-right corner taps; there "0" + Unlock opens the Service PIN prompt. With no profile PIN set (or offline), the Service PIN opens it instead.
  */
 object ParentMenu {
     private const val PROMPT_TIMEOUT_MS = 30_000L
@@ -43,6 +43,7 @@ object ParentMenu {
     /** The Parent Menu prompt: the parent's ed22.org profile PIN (read off the main thread), else the Service PIN when none is set or it can't be read. */
     fun promptParent(activity: MainActivity) {
         pinDialog(activity, "Parent Menu", "Parent PIN", ::showParentMenu) { typed, done ->
+            if (switchesToServicePin(typed)) return@pinDialog done(PinPromptOutcome.Service, 0L)
             Thread {
                 val a = runCatching { ProfilePin.verify(activity.applicationContext, typed) }
                     .getOrDefault(AppBridgePlan.PinAnswer(AppBridgePlan.PIN_ERROR))
@@ -109,6 +110,10 @@ object ParentMenu {
                             input.text.clear()
                             dialog.dismiss()
                             lockedToast(activity, lockedMs)
+                        }
+                        PinPromptOutcome.Service -> {
+                            dialog.dismiss()
+                            prompt(activity)
                         }
                         null -> {
                             input.text.clear()

@@ -125,10 +125,12 @@ the tablet, formerly "parent PIN") to get:
 
 ## The Parent Menu
 
-On the lock screen, tap the **Wi-Fi** button, then **Parent Menu**, and enter the parent's ed22.org PIN
+Tap the **bottom-right corner 4 times within 3 seconds** (locked or unlocked; taps still reach the page), or on the
+lock screen tap the **Wi-Fi** button, then **Parent Menu**, and enter the parent's ed22.org PIN
 (`profile/{uid}.pin`, set in /me Personal Settings; checked like `verifyParentPin`, with the same wrong-guess
 lockout). It has only **Wi-Fi**, **Reload start page**, **Account** and **Updates** (the same actions as the
-Service Menu items). If no profile PIN is set, or it can't be read right now (offline), the Service PIN opens it.
+Service Menu items). If no profile PIN is set, or it can't be read right now (offline), the Service PIN opens it. Entering a single **0** and
+pressing Unlock (no wrong-guess strike) switches to the Service PIN prompt, which opens the Service Menu.
 
 Allowed apps are listed and opened by the ed22 page itself (the /mobile header apps icon) through `kiosk.apps.list()` / `kiosk.apps.launch()`.
 
