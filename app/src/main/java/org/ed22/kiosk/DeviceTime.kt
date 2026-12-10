@@ -126,13 +126,18 @@ object DeviceTime {
         return s.copy(ends = ends, warn = ends && until - nowMs <= w * 60_000L)
     }
 
+    /** Today's minutes on the parent's other devices as /me compiled them into policy.deviceTime.elsewhere (0 when stale). */
+    fun away(dt: JSONObject?, nowMs: Long, zone: ZoneId, sid: String?): Double {
+        val el = dt?.optJSONObject("elsewhere")?.optJSONObject(sid ?: return 0.0) ?: return 0.0
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
+        return if (el.optString("date") == today) max(0.0, (el.opt("minutes") as? Number)?.toDouble() ?: 0.0) else 0.0
+    }
+
     /** The state for [sid] from the device's policy.deviceTime; [usedHere] = minutes on this tablet today. */
     fun forStudent(dt: JSONObject?, nowMs: Long, zone: ZoneId, sid: String?, usedHere: Double, localExtra: Long?): State {
         if (sid.isNullOrEmpty()) return State(true, "parent")
         val cfg = dt?.optJSONObject("students")?.optJSONObject(sid)
-        val el = dt?.optJSONObject("elsewhere")?.optJSONObject(sid)
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
-        val away = if (el != null && el.optString("date") == today) max(0.0, (el.opt("minutes") as? Number)?.toDouble() ?: 0.0) else 0.0
+        val away = away(dt, nowMs, zone, sid)
         val fromPolicy = (dt?.optJSONObject("extra")?.opt(sid) as? Number)?.toLong() ?: 0L
         val extra = max(fromPolicy, localExtra ?: 0L).takeIf { it > 0 }
         val warn = (dt?.opt("warnMinutes") as? Number)?.toInt() ?: WARN_MINUTES

@@ -235,9 +235,15 @@ class AppBridgeProvider : ContentProvider() {
         }
         val now = System.currentTimeMillis()
         val dayStart = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val tabletMs = (AppUsage.usedMinutes(ctx, toolId.removePrefix("app:"), sid, dayStart, now) * 60_000).toLong()
-        val used = BridgeRequest.usedTodayMs(doc, sid, tvs, now, zone, tabletMs)
-        val access = BridgeRequest.access(student.optJSONObject("appAccess")?.optJSONObject(BridgeRequest.accessKey(toolId)), toolId.removePrefix("app:"), sid, used, now, zone)
+        val pkg = toolId.removePrefix("app:")
+        // This tablet + the child's other devices (the shared record), in any window; TV time stays a daily total.
+        val mine = { from: Long, to: Long ->
+            if (BridgeRequest.tracked(doc)) AppUsage.usedMinutes(ctx, pkg, sid, from, to) + SharedTime.othersMinutes(ctx, sid, SharedTimePlan.toolKey(pkg), from, to) else 0.0
+        }
+        val tvMs = BridgeRequest.usedTodayMs(doc, sid, tvs, now, zone, 0)
+        val used = tvMs + (mine(dayStart, now) * 60_000).toLong()
+        val access = BridgeRequest.access(student.optJSONObject("appAccess")?.optJSONObject(BridgeRequest.accessKey(toolId)), pkg, sid, used, now, zone,
+            Rules.Used { _, _, from, to -> tvMs / 60_000.0 + mine(from, to) })
         if (doc.optBoolean("archived")) access.put("allowed", false).put("why", "archived").put("leftMs", 0)
         return Tool(toolId, sid, student, doc, stale, access)
     }

@@ -10,8 +10,9 @@ import java.time.ZoneId
 import java.util.TreeMap
 
 /**
- * Pure ledger of device-wide screen time per child (for [DeviceTime] limits and `status.deviceTime`).
- * JSON: {days: {"yyyy-MM-dd": {"<studentId>": seconds}}, mark: {sid, at}}. A mark = that child is being counted since `at`.
+ * Pure ledger of device-wide screen time per child (for [DeviceTime] limits, `status.deviceTime` and the shared record).
+ * JSON: {days: {"yyyy-MM-dd": {"<studentId>": seconds}}, slots: {"yyyy-MM-dd": {"<studentId>": {tHHMM: seconds}}}, mark: {sid, at}}.
+ * slots = the same seconds per local minute, the last [SLOT_DAYS] days ([SharedTime]). A mark = that child is being counted since `at`.
  * [tick] adds the time since the mark (split at local midnight) and sets a new mark when [counting] is a child.
  * A gap longer than [MAX_GAP_MS] (the app was not running, the clock jumped) is not counted.
  */
@@ -19,6 +20,7 @@ class ScreenTimeLedger(private val json: JSONObject = JSONObject()) {
     companion object {
         const val MAX_GAP_MS = 3 * 60_000L
         const val KEEP_DAYS = 7L
+        const val SLOT_DAYS = 2L
     }
 
     private fun days(): JSONObject = json.optJSONObject("days") ?: JSONObject().also { json.put("days", it) }
@@ -31,6 +33,13 @@ class ScreenTimeLedger(private val json: JSONObject = JSONObject()) {
             val t = minOf(to, midnight)
             val day = days().optJSONObject(date.toString()) ?: JSONObject().also { days().put(date.toString(), it) }
             day.put(sid, day.optDouble(sid, 0.0).let { if (it.isNaN()) 0.0 else it } + (t - f) / 1000.0)
+            val ms = HashMap<String, MutableMap<String, Long>>()
+            SharedTimePlan.addSpan(ms, f, t, zone)
+            val slots = json.optJSONObject("slots") ?: JSONObject().also { json.put("slots", it) }
+            for ((d, s) in ms) {
+                val kid = (slots.optJSONObject(d) ?: JSONObject().also { slots.put(d, it) }).let { it.optJSONObject(sid) ?: JSONObject().also { o -> it.put(sid, o) } }
+                s.forEach { (k, v) -> kid.put(k, kid.optDouble(k, 0.0) + v / 1000.0) }
+            }
             f = t
         }
     }
@@ -72,7 +81,12 @@ class ScreenTimeLedger(private val json: JSONObject = JSONObject()) {
         val oldest = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().minusDays(KEEP_DAYS - 1).toString()
         val d = days()
         d.keys().asSequence().toList().filter { it < oldest }.forEach { d.remove(it) }
+        val oldestSlot = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().minusDays(SLOT_DAYS - 1).toString()
+        json.optJSONObject("slots")?.let { s -> s.keys().asSequence().toList().filter { it < oldestSlot }.forEach { s.remove(it) } }
     }
+
+    /** {date: {studentId: {tHHMM: seconds}}} (the open mark not included: tick first). */
+    fun slots(): JSONObject = json.optJSONObject("slots") ?: JSONObject()
 
     /** `status.deviceTime`: {date: {studentId: whole seconds}}, sorted (stable for the upload hash). */
     fun statusMap(): Map<String, Map<String, Long>> {
@@ -99,6 +113,7 @@ object ScreenTime {
     private const val PREFS = "kiosk_screen_time"
     private const val KEY = "ledger"
     private const val BEAT_MS = 60_000L
+    private var beats = 0
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var app: Context
 
@@ -111,6 +126,7 @@ object ScreenTime {
         override fun run() {
             if (!::app.isInitialized) return
             tick(app)
+            if (++beats % 2 == 0) runCatching { SharedTime.sync(app) } // the shared record every 2 minutes
             handler.postDelayed(this, BEAT_MS)
         }
     }
@@ -140,6 +156,8 @@ object ScreenTime {
         ledger(ctx).minutesToday(sid, nowMs, ZoneId.systemDefault())
 
     fun statusMap(ctx: Context): Map<String, Map<String, Long>> = ledger(ctx).statusMap()
+
+    fun slots(ctx: Context): JSONObject = ledger(ctx).slots()
 
     fun clear(ctx: Context) { prefs(ctx).edit().remove(KEY).apply() }
 }

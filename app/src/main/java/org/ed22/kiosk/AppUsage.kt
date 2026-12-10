@@ -174,11 +174,16 @@ object AppUsage {
     private fun sessions(ctx: Context): JSONArray =
         prefs(ctx).getString(KEY_SESSIONS, null)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
 
+    /** The stored pieces and the open session (ended now): {pkg, studentId, startMs, endMs, ...}. */
+    fun pieces(ctx: Context): List<JSONObject> {
+        val now = System.currentTimeMillis()
+        return sessions(ctx).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } +
+            listOfNotNull(openSession(ctx)?.let { JSONObject(it.toString()).put("endMs", now) })
+    }
+
     /** Minutes [studentId] (null = anyone) spent in [pkg] within [fromMs, toMs), the open session included. */
     fun usedMinutes(ctx: Context, pkg: String, studentId: String?, fromMs: Long, toMs: Long): Double {
-        val now = System.currentTimeMillis()
-        val all = sessions(ctx).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } +
-            listOfNotNull(openSession(ctx)?.let { JSONObject(it.toString()).put("endMs", now) })
+        val all = pieces(ctx)
         return all.filter { it.optString("pkg") == pkg && (studentId == null || (!it.isNull("studentId") && it.optString("studentId") == studentId)) }
             .sumOf { maxOf(0L, minOf(toMs, it.optLong("endMs")) - maxOf(fromMs, it.optLong("startMs"))) } / 60_000.0
     }
