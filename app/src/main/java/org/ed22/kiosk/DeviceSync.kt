@@ -471,7 +471,10 @@ object DeviceSync {
         val sid = Prefs.activeStudentId(ctx)
         val zone = ZoneId.systemDefault()
         // CA-12 follow-up (Ryan t513u): a tool flagged leTrack:false is not timed by the tablet's own screen time (ToolTrack).
-        val used = ToolTrack.wrap(Rules.Used { pkg, who, from, to -> AppUsage.usedMinutes(ctx, pkg, who, from, to) }) { pkg, who -> ToolTrack.isUntracked(ctx, who, pkg) }
+        // This tablet's minutes in the rule's window + the child's other devices' minutes in it (the shared record, SharedTime).
+        val used = ToolTrack.wrap(Rules.Used { pkg, who, from, to ->
+            AppUsage.usedMinutes(ctx, pkg, who, from, to) + SharedTime.othersMinutes(ctx, who, SharedTimePlan.toolKey(pkg), from, to)
+        }) { pkg, who -> ToolTrack.isUntracked(ctx, who, pkg) }
         val policy = policy(ctx)
         val strict = policy.optBoolean("strict", false)
         val states = Reclaim.lockedStates(policy.optBoolean("locked", false),
@@ -501,11 +504,18 @@ object DeviceSync {
         return if (o.optString("sid") == sid && until > now) until else null
     }
 
-    /** The active child's screen time now (parent mode: never limited), with this tablet's own clock and zone. */
+    /**
+     * The active child's screen time now (parent mode: never limited), with this tablet's own clock and zone. Used = this tablet +
+     * the child's other devices today: the shared record (SharedTime), or /me's older `elsewhere` total when that is more.
+     */
     fun timeState(ctx: Context, now: Long = System.currentTimeMillis()): DeviceTime.State {
         val sid = Prefs.activeStudentId(ctx)
-        return DeviceTime.forStudent(policy(ctx).optJSONObject("deviceTime"), now, ZoneId.systemDefault(), sid,
-            ScreenTime.minutesToday(ctx, sid, now), localExtra(ctx, sid, now))
+        val dt = policy(ctx).optJSONObject("deviceTime")
+        val zone = ZoneId.systemDefault()
+        val dayStart = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        val others = SharedTime.othersMinutes(ctx, sid, SharedTimePlan.ALL, dayStart, now)
+        val more = maxOf(0.0, others - DeviceTime.away(dt, now, zone, sid))
+        return DeviceTime.forStudent(dt, now, zone, sid, ScreenTime.minutesToday(ctx, sid, now) + more, localExtra(ctx, sid, now))
     }
 
     /** The lock cover (policy.locked) or the rest cover (screen time is up) is up. */
@@ -567,6 +577,7 @@ object DeviceSync {
         Log.i(TAG, "Active child: ${sid ?: "parent"}")
         AppUsage.switchChild(ctx) { Prefs.setActiveStudentId(ctx, sid) }
         enforce(ctx)
+        runCatching { SharedTime.sync(ctx) } // the new child's other devices
         refreshToolFlags(ctx, force = true)
         DnsFilter.refresh("active child")
     }
@@ -984,6 +995,7 @@ object DeviceSync {
             startListener()
         }
         reportStatus(app)
+        runCatching { SharedTime.sync(app) }
     }
 
     private fun sha256(s: String): String =

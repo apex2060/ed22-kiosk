@@ -182,8 +182,11 @@ object BridgeRequest {
     /**
      * The tool's time allowed − spent, with the same [Rules.state] the kiosk enforces, from `students/{sid}.appAccess.<key>`
      * ({package, rules, off, extraUntil}). No entry or no rules = allowed, no limit. leftMs null = no limit (Ryan Q1).
+     * [used] = minutes in a rule's own window (from, to); missing = [usedMs] for every window (today's total).
+     * leftMs stops at a window's end (or midnight) only when the tool is closed right after it, so a caller counting it down
+     * doesn't show Time's Up at midnight or between two back-to-back rules.
      */
-    fun access(appAccess: JSONObject?, pkg: String, sid: String, usedMs: Long, nowMs: Long, zone: ZoneId): JSONObject {
+    fun access(appAccess: JSONObject?, pkg: String, sid: String, usedMs: Long, nowMs: Long, zone: ZoneId, used: Rules.Used? = null): JSONObject {
         val out = JSONObject().put("usedTodayMs", usedMs)
         if (appAccess != null && appAccess.optBoolean("off")) return out.put("allowed", false).put("why", "off").put("leftMs", 0).put("minutesPerDay", JSONObject.NULL)
         val rules = appAccess?.optJSONArray("rules")
@@ -193,10 +196,12 @@ object BridgeRequest {
             appAccess.opt("extraUntil")?.let { if (it is Number) entry.put("extraUntil", it) }
         }
         val usedMin = usedMs / 60_000.0
-        val st = Rules.state(entry, nowMs, zone, sid, Rules.Used { _, _, _, _ -> usedMin })
+        val u = used ?: Rules.Used { _, _, _, _ -> usedMin }
+        val st = Rules.state(entry, nowMs, zone, sid, u)
         val mpd = (0 until (rules?.length() ?: 0)).mapNotNull { rules!!.optJSONObject(it)?.opt("minutesPerDay") as? Number }.maxOfOrNull { it.toDouble() }
         var left: Long? = if (st.left.isInfinite()) null else (st.left * 60_000).toLong()
-        if (st.until != null && st.why != "legacy") left = minOf(left ?: Long.MAX_VALUE, st.until - nowMs)
+        if (st.until != null && st.why != "legacy" && (used == null || !Rules.state(entry, st.until + 1000, zone, sid, u).allowed))
+            left = minOf(left ?: Long.MAX_VALUE, st.until - nowMs)
         if (!st.allowed) left = 0
         return out.put("allowed", st.allowed && (left == null || left > 0)).put("why", st.why)
             .put("leftMs", left ?: JSONObject.NULL).put("minutesPerDay", mpd ?: JSONObject.NULL)
