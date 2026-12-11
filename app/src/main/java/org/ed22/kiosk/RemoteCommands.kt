@@ -9,6 +9,8 @@ object RemoteCommands {
 
     /** `status.features` (kept here so a JVM test can check it). /me sends openApp only when "openApp" is listed. */
     val FEATURES = listOf(
+        // "Must finish first": rules[].requires gated by kiosk.policy.need (RequiresPlan).
+        "requires",
         "rules", "ruleLimits", "strict", "localPolicy", "elsewhere", "appsUsageByChild", "appsEvent", "openApp",
         // openTool: the native app brings Little Explorer to the front; /mobile still opens the tool.
         "openToolFront",
