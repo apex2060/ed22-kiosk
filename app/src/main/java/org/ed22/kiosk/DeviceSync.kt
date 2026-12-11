@@ -477,11 +477,12 @@ object DeviceSync {
         }) { pkg, who -> ToolTrack.isUntracked(ctx, who, pkg) }
         val policy = policy(ctx)
         val strict = policy.optBoolean("strict", false)
+        val need = Prefs.need(ctx)
         val states = Reclaim.lockedStates(policy.optBoolean("locked", false),
             allowedEntries(policy).mapValues { (pkg, e) ->
                 // Browsers with their own DNS-over-HTTPS: never for a child while the web filter is on (not even extra time).
                 if (DnsFilter.blocksApp(ctx, sid, pkg)) Rules.State(false, DnsPlan.WHY_BLOCKED)
-                else Rules.state(e, now, zone, sid, used, strict)
+                else RequiresPlan.state(e, need, now, zone, sid, used, strict)
             })
         if (!sid.isNullOrEmpty() && !timeState(ctx, now).allowed) return states.mapValues { Rules.State(false, "deviceTime") }
         return states

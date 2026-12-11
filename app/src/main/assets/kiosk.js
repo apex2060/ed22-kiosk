@@ -124,7 +124,9 @@
     // Push a policy from the page (offline-safe); the newer rev of {doc, local} is applied
     policy: {
       set: function (policy) { return call('policySet', { policy: policy }); },
-      get: method('policyGet')
+      get: method('policyGet'),
+      // "Must finish first": {studentId, date: 'yyyy-MM-dd', unmet: ['plan:<id>', 'tool:<id>', 'tool:app:<package>']} -> {ok:true}
+      need: function (need) { return call('policyNeed', { need: need }); }
     },
     // The active child's screen time on this tablet: {allowed, why, left, until, next, ends, warn}. The tablet enforces it;
     // kiosk.on('deviceTime', fn) fires on changes and kiosk.on('deviceTimeWarning', fn) a few minutes before it runs out.
