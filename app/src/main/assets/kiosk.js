@@ -31,6 +31,13 @@
     (listeners[msg.event] || []).slice().forEach(function (fn) {
       try { fn(msg.data); } catch (e) { console.error(e); }
     });
+    // kiosk.midi callbacks (kiosk.on('midi' | 'midiClose') listeners above also fire).
+    if (msg.event === 'midi' && typeof kiosk.midi.onmessage === 'function') {
+      try { kiosk.midi.onmessage(msg.data.data); } catch (e) { console.error(e); }
+    }
+    if (msg.event === 'midiClose' && typeof kiosk.midi.onclose === 'function') {
+      try { kiosk.midi.onclose(); } catch (e) { console.error(e); }
+    }
     // Legacy window.Android NFC callback: nfcScanResult(url, or the tag id when there is no URL).
     if (msg.event === 'nfc' && typeof window.nfcScanResult === 'function') {
       try { window.nfcScanResult(msg.data.url || msg.data.id); } catch (e) { console.error(e); }
@@ -84,6 +91,16 @@
       disable: method('nfcDisable')
     },
 
+    // One MIDI device (USB, or Bluetooth LE MIDI found by a scan). open({match, transport, timeoutMs}) resolves
+    // {name, manufacturer, transport, canSend, canReceive}; incoming messages call onmessage([bytes]); onclose() when it goes away.
+    midi: {
+      open: function (opts) { return call('midiOpen', opts || {}); },
+      send: function (bytes) { return call('midiSend', { data: Array.prototype.slice.call(bytes || []) }); },
+      close: method('midiClose'),
+      onmessage: null,
+      onclose: null
+    },
+
     // Native key/value storage that survives clearing web data (string values)
     storage: {
       get: function (key) { return call('storageGet', { key: String(key) }); },
@@ -92,7 +109,7 @@
       keys: method('storageKeys')
     },
 
-    // Permissions: 'camera', 'microphone', 'location', 'phone', 'activity'
+    // Permissions: 'camera', 'microphone', 'location', 'phone', 'activity', 'bluetooth'
     permissions: {
       query: method('getPermissions'),
       request: function (names) { return call('requestPermissions', { permissions: names }); }

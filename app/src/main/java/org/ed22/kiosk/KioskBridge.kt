@@ -54,6 +54,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             put("location", MainActivity.LOCATION_PERMISSIONS.toList())
             put("phone", listOf(Manifest.permission.READ_PHONE_STATE))
             if (Build.VERSION.SDK_INT >= 29) put("activity", listOf(Manifest.permission.ACTIVITY_RECOGNITION))
+            put("bluetooth", MidiPlan.bluetoothPermissions(Build.VERSION.SDK_INT).toList())
         }
 
         private val VOLUME_STREAMS = mapOf(
@@ -77,6 +78,11 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private var speaking: String? = null
     private var nextUtterance = 1
     private val nfc = NfcReader(activity) { tag -> handler.post { emit("nfc", tag) } }
+    /** kiosk.midi events go to the frame that opened the device (like sensor readings), so iframes work too. */
+    private var midiProxy: JavaScriptReplyProxy? = null
+    private val midi = MidiBridge(activity) { event, data ->
+        midiProxy?.let { send(it, JSONObject().put("event", event).put("data", data)) }
+    }
     private var lastBattery: String? = null
     private var lastNetwork: String? = null
     private val policyListener: (JSONObject) -> Unit = { policy -> emit("policy", policy) }
@@ -134,6 +140,8 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     fun onNavigation(webView: WebView, url: String) {
         mainFrame = null
         sensors.clearAll()
+        midi.close(notify = false)
+        midiProxy = null
         injectFallback(webView, url)
     }
 
@@ -161,6 +169,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         AppInstall.listeners -= appInstallListener
         DeviceSync.timeWarnListeners -= timeWarnListener
         sensors.clearAll()
+        midi.destroy()
         try {
             activity.unregisterReceiver(batteryReceiver)
             activity.unregisterReceiver(screenReceiver)
@@ -313,6 +322,12 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             "setupScreenshotsOpenAccessibility" -> call.ok(ScreenshotSetup.openAccessibility(activity))
             "setupScreenshotsOpenAppInfo" -> call.ok(ScreenshotSetup.openAppInfo(activity))
             "setupScreenshotsCancel" -> call.ok(ScreenshotSetup.cancel(activity))
+            "midiOpen" -> {
+                midiProxy = call.proxy
+                midi.open(args, { call.ok(it) }, { call.fail(it) })
+            }
+            "midiSend" -> call.ok(midi.send(MidiPlan.bytes(args.optJSONArray("data"))))
+            "midiClose" -> call.ok(midi.close(notify = false))
             else -> call.fail("Unknown kiosk method: $method")
         }
     }
