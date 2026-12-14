@@ -385,6 +385,8 @@ kiosk.on('policy', p => ...);    // the device doc's policy changed (see Device 
 kiosk.on('dns', s => ...);       // the web filter's status changed (same shape as kiosk.dns(), see Web filter)
 kiosk.on('play', s => ...);      // the Google Play setup window opened or locked again ({open, deadline, remainingMs})
 kiosk.on('screenshotSetup', s => ...); // full-screen setup phase changed (same shape as kiosk.setupScreenshots.status())
+kiosk.on('midi', m => ...);      // {data: [bytes]} one MIDI message from the open device (see MIDI; sent to the frame that opened it)
+kiosk.on('midiClose', () => ...); // the open MIDI device went away
 kiosk.off('battery', handler);
 ```
 
@@ -455,7 +457,7 @@ prompt. Without device owner, Android shows its normal prompt the first time.
 
 | Call | Returns |
 | --- | --- |
-| `kiosk.permissions.query()` | `{camera, microphone, location, phone, activity}` as booleans |
+| `kiosk.permissions.query()` | `{camera, microphone, location, phone, activity, bluetooth}` as booleans (`bluetooth` = what a Bluetooth MIDI scan needs: Nearby devices on Android 12+, location before) |
 | `kiosk.permissions.request(['camera', 'microphone'])` | Same shape, after asking |
 
 ### Sensors
@@ -474,6 +476,33 @@ Sensor types: `accelerometer`, `gyroscope`, `magnetometer`, `gravity`, `linear_a
 `{watchId, type, values, accuracy, timestamp}`. Watches stop when the page navigates away
 and pause while the screen is off.
 
+### MIDI
+
+One MIDI device at a time, for keyboards, pianos and other class-compliant MIDI gear. Android WebView has no Web MIDI or
+Web Bluetooth, so pages use this instead.
+
+```js
+const dev = await kiosk.midi.open({ match: 'piano|keyboard' }); // {name, manufacturer, transport, canSend, canReceive}
+kiosk.midi.onmessage = bytes => console.log(bytes);             // one whole message, e.g. [0x90, 60, 100]
+kiosk.midi.onclose = () => console.log('unplugged or out of range');
+await kiosk.midi.send([0x90, 60, 100]);                          // any bytes, one or more messages, SysEx too
+await kiosk.midi.close();
+```
+
+| Call | Returns |
+| --- | --- |
+| `kiosk.midi.open({match?, transport?, timeoutMs?})` | Opens the first device whose name matches `match` (case-insensitive regex, blank = any). USB devices (and Bluetooth MIDI devices Android already has open) are checked first; if none match, it scans for Bluetooth LE MIDI devices for up to `timeoutMs` (default 15000, 1000-60000) and opens the first match. `transport`: `'usb'`, `'bluetooth'` or `'any'` (default). Resolves `{name, manufacturer, transport: 'usb'\|'bluetooth', canSend, canReceive}`. Rejects with `No MIDI device found`, `Bluetooth is off`, `Bluetooth permission denied`, `MIDI is not supported on this device` or `Cancelled` (a newer open or close). Opening closes the previous device |
+| `kiosk.midi.send(bytes)` | `true`. `bytes` is an array or Uint8Array of 0-255 (up to 4096). Rejects if nothing is open |
+| `kiosk.midi.close()` | `true` if a device was open |
+| `kiosk.midi.onmessage = fn` | `fn(bytes)` for each incoming message, split into whole messages (running status expanded, SysEx joined, real-time bytes on their own). Same as `kiosk.on('midi', m => m.data)` |
+| `kiosk.midi.onclose = fn` | Called when the open device is unplugged, turned off or goes out of range (not after `close()`) |
+
+- The device closes when the page navigates. Events go to the frame that called `open()`.
+- Bluetooth needs the Nearby devices permission (Android 12+) or location (Android 8-11, with location turned on). As
+  device owner the app grants it silently; otherwise Android asks the first time. Bluetooth must be on.
+- A Bluetooth device can usually be connected to only one app or phone at a time.
+- `status.features` includes `'midi'`.
+
 ### Device controls
 
 | Call | Effect |
@@ -488,6 +517,7 @@ and pause while the screen is off.
 | `kiosk.speak(text)` | Text to speech (see [Speech](#speech)) |
 | `kiosk.reload()` / `kiosk.goHome()` | Reload, or go back to the start page |
 | `kiosk.reboot()` | Restart the device (device owner only) |
+| `kiosk.midi.open()` / `send()` / `close()` | A USB or Bluetooth MIDI device (see [MIDI](#midi)) |
 | `kiosk.setAuth({token, deviceDocId})` | Signs the app in to Firebase with a custom token and starts listening to the device doc. Resolves `{uid, deviceDocId}`; rejects if `token` is missing or sign-in fails (see [Device account and policy](#device-account-and-policy)) |
 | `kiosk.getAuth()` | `{signedIn, uid, deviceDocId, policy}` (`policy` is the cached policy, `{}` if none) |
 | `kiosk.signOut()` | Signs out, stops the listener, and clears the device doc id and cached policy |

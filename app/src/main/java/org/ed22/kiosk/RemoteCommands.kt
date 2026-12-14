@@ -10,6 +10,8 @@ object RemoteCommands {
     /** `status.features` (kept here so a JVM test can check it). /me sends openApp only when "openApp" is listed. */
     val FEATURES = listOf(
         "rules", "ruleLimits", "strict", "localPolicy", "elsewhere", "appsUsageByChild", "appsEvent", "openApp",
+        // kiosk.midi: USB / Bluetooth LE MIDI devices for pages (MidiBridge).
+        "midi",
         // openTool: the native app brings Little Explorer to the front; /mobile still opens the tool.
         "openToolFront",
         // status.log (recent device events) and status.lastExit {at, why}.
