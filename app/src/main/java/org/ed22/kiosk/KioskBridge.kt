@@ -294,9 +294,13 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             "appsUsageByChild" -> call.ok(JSONObject(AppUsage.usageByChildMap(activity)))
             "policySet" -> call.ok(DeviceSync.setLocalPolicy(activity, args.optJSONObject("policy") ?: throw IllegalArgumentException("policy is required")))
             "policyNeed" -> {
-                Prefs.setNeed(activity, RequiresPlan.parse(args.optJSONObject("need")))
-                DeviceSync.enforce(activity)
-                call.ok(JSONObject().put("ok", true))
+                val need = RequiresPlan.parseOrNull(args.optJSONObject("need"))
+                if (need == null) call.ok(JSONObject.NULL)
+                else {
+                    Prefs.setNeed(activity, need)
+                    DeviceSync.enforce(activity)
+                    call.ok(JSONObject().put("ok", true))
+                }
             }
             "policyGet" -> call.ok(DeviceSync.policyInfo(activity))
             "holEnd" -> {

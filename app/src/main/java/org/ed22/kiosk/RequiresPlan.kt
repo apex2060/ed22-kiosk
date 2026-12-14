@@ -36,6 +36,9 @@ object RequiresPlan {
         return Need(sid, date, keys)
     }
 
+    /** [parse], or null when refused (too many or too long keys, bad shape): the bridge keeps the last good need and resolves null. */
+    fun parseOrNull(v: JSONObject?): Need? = try { parse(v) } catch (_: IllegalArgumentException) { null }
+
     /** The stored need, or null when missing or unreadable. */
     fun load(json: String?): Need? = runCatching { parse(JSONObject(json ?: return null)) }.getOrNull()
 

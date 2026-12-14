@@ -137,6 +137,13 @@ class RequiresPlanTest {
         bad(v(unmet = JSONArray(listOf("k".repeat(221)))))
     }
 
+    @Test fun refusedNeedIsNullNotThrown() {
+        assertNull(RequiresPlan.parseOrNull(v(unmet = JSONArray((1..51).map { "plan:$it" }))))
+        assertNull(RequiresPlan.parseOrNull(v(unmet = JSONArray(listOf("k".repeat(221))))))
+        assertNull(RequiresPlan.parseOrNull(null))
+        assertEquals(setOf(bed), RequiresPlan.parseOrNull(v())?.unmet)
+    }
+
     @Test fun storedFormRoundTrips() {
         val n = need(bed, math)
         assertEquals(n, RequiresPlan.load(n.toJson().toString()))
