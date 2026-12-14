@@ -109,6 +109,15 @@ object Prefs {
         prefs(ctx).edit().putString(KEY_APP_INSTALL, s.toJson().toString()).commit()
     }
 
+    private const val KEY_NEED = "requiresNeed"
+
+    /** kiosk.policy.need: the unmet "must finish first" keys for a child today (RequiresPlan), replaced each time; per tablet. */
+    fun need(ctx: Context): RequiresPlan.Need? = RequiresPlan.load(prefs(ctx).getString(KEY_NEED, null))
+
+    fun setNeed(ctx: Context, n: RequiresPlan.Need) {
+        prefs(ctx).edit().putString(KEY_NEED, n.toJson().toString()).commit()
+    }
+
     /** The child using the tablet (null = parent mode), from kiosk.setActiveChild or the doc's activeStudentId. */
     fun activeStudentId(ctx: Context): String? = prefs(ctx).getString(KEY_STUDENT, null)
 
