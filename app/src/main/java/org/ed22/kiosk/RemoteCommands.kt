@@ -76,6 +76,9 @@ object RemoteCommands {
     /** openTool: bring the kiosk activity to the front only when it is not already there (the page does the rest). */
     fun bringToFront(type: String, kioskInFront: Boolean): Boolean = type == "openTool" && !kioskInFront
 
+    /** switchChild / openTool run in the page (js.remote), which does not run while the screen sleeps (the screen-time cover sleeps it after 5 s): wake it first. */
+    fun wakeForPage(type: String, screenOn: Boolean): Boolean = !screenOn && (type == "switchChild" || type == "openTool")
+
     /**
      * The packages that make enforce() send the tablet back to the kiosk: allowed before ([lastAllowed]) but not now,
      * plus the app in front ([openPkg], set by launch()) when it is no longer allowed. Empty = stay.

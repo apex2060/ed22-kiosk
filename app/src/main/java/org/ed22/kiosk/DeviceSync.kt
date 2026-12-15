@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
@@ -293,6 +294,7 @@ object DeviceSync {
         cmd!!
         val activity = MainActivity.current
         Log.i(TAG, "Running command ${RemoteCommands.id(cmd)}: ${cmd.optString("type")}")
+        if (RemoteCommands.wakeForPage(cmd.optString("type"), app.getSystemService(PowerManager::class.java).isInteractive)) RingDevice.wakeScreen(app)
         when (cmd.optString("type")) {
             "reload" -> activity?.webView?.reload() ?: openKiosk(app)
             // From another app the child must see it: bring the kiosk forward too.
@@ -327,6 +329,8 @@ object DeviceSync {
             AppInstallPlan.TYPE -> AppInstall.onCommand(app, cmd, RemoteCommands.id(cmd)!!)
             // End the visiting family's session; keep the hol-device identity and hol.on.
             "holLogout" -> HolVisit.end(app, "house")
+            // The page switches the child (js.remote); woken above if the screen sleeps. The new child's screen time then applies.
+            "switchChild" -> Unit
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
         }
     }
