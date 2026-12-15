@@ -101,25 +101,12 @@ object KioskPolicy {
         }
         AUTO_GRANT.forEach { grantPermission(ctx, it) }
         safely("call watcher") { PhoneCalls.start(ctx) } // READ_PHONE_STATE was just granted
-        safely("accessibility allowlist") { allowShotService(ctx) }
         safely("screen lock token") { ScreenLock.ensureToken(ctx) }
         // 22 Text as the SMS app, stock SMS apps hidden only once it holds the role (SmsRolePlan).
         safely("sms role") { SmsRole.ensure(ctx) }
         // POST_NOTIFICATIONS for 22 Text only when it is installed and cert-verified (SDK 33+).
         // The status bar stays disabled; this grant matters when a parent pauses the kiosk.
         safely("messages notifications") { grantMessagesNotifications(ctx) }
-    }
-
-    /**
-     * Remote screenshots: makes sure our accessibility service (ShotService) is permitted. A device owner can only allowlist it;
-     * a parent still turns it on in Settings. null (the default) already permits every service, so it is left alone
-     * (setting a list would block other non-system services such as a screen reader).
-     */
-    fun allowShotService(ctx: Context) {
-        if (!isDeviceOwner(ctx)) return
-        val dpm = dpm(ctx)
-        val cur = dpm.getPermittedAccessibilityServices(admin(ctx)) ?: return
-        if (ctx.packageName !in cur) dpm.setPermittedAccessibilityServices(admin(ctx), cur + ctx.packageName)
     }
 
     /** Lock task allowlist: this app, [LOCK_TASK_EXTRAS] and the apps the device doc currently allows. */

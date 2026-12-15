@@ -148,19 +148,6 @@
             android:exported="false"
             android:foregroundServiceType="systemExempted" />
 
-        <!-- Remote screenshots of the whole screen (Android 11+). A parent turns it on once in Settings › Accessibility. -->
-        <service
-            android:name=".ShotService"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/shot_service" />
-        </service>
 
         <!-- 22 Web bridge: child, history hand-off, ed22.org token. Callers are checked in code (org.ed22.web22 + pinned cert). -->
         <provider
@@ -223,10 +210,6 @@
 
         <receiver
             android:name=".PlaySetupAlarmReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".ScreenshotSetupAlarmReceiver"
             android:exported="false" />
     </application>
 </manifest>

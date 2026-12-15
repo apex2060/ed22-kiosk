@@ -5,8 +5,7 @@ package org.ed22.kiosk
  *
  * - [Kind.EXIT] "Exit kiosk mode": no reclaim of any kind until the kiosk is re-entered (Little Explorer opened from the
  *   launcher or recents, Home when no other home app exists, or a reboot). No time limit.
- * - [Kind.SETTINGS] "Open Wi-Fi settings", "Screenshots › Open Accessibility settings / App info", and the first-run
- *   screenshots step: no reclaim while the parent is in Settings; it ends when the parent comes back to Little Explorer
+ * - [Kind.SETTINGS] "Open Wi-Fi settings": no reclaim while the parent is in Settings; it ends when the parent comes back to Little Explorer
  *   (Back, Home, or the accessibility service bringing it back) or after [SETTINGS_MAX_MS], after which the normal
  *   watchdog reclaims the tablet (so a pause a parent forgot can't leave a child in Settings).
  *

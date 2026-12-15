@@ -22,7 +22,7 @@ import java.util.Locale
  * Other Google hosts (`www.google.com`, `*.web.app`, …) are not on this list.
  *
  * This is not [KioskConfig.isTrusted]: the JS bridge still trusts every `ed22.org` subdomain.
- * Native calls (pairing, history, DNS alert, screenshots, allowed-app launch) do not go
+ * Native calls (pairing, history, DNS alert, allowed-app launch) do not go
  * through this check.
  */
 object AllowedNav {

@@ -60,8 +60,6 @@ class PinSetupActivity : AppCompatActivity() {
             PinStore.setPin(this, a)
             Toast.makeText(this, "Service PIN saved", Toast.LENGTH_SHORT).show()
             if (changing) return finish()
-            // Full-screen screenshots are turned on only after the parent PIN on the /mobile setup page
-            // (kiosk.setupScreenshots.tryGrant). Do not enable silently from first-run PIN setup.
             startActivity(Intent(this, MainActivity::class.java))
             finish()
         }

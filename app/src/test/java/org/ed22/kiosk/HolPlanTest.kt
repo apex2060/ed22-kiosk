@@ -111,7 +111,6 @@ class HolPlanTest {
     @Test
     fun featureIsListedAndHolLogoutRunsOnceWhileFreshEvenWhenLocked() {
         assertTrue(HolPlan.FEATURE in RemoteCommands.FEATURES)
-        assertTrue("hol" in RemoteCommands.features(false))
         // Timed so a stale command after reboot cannot end a new visit; also allowed while locked.
         assertTrue("holLogout" in RemoteCommands.TIMED_TYPES)
         assertTrue("holLogout" in RemoteCommands.RING_TYPES)

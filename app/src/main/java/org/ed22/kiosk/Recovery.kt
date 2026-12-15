@@ -133,7 +133,7 @@ object Recovery {
         val lockTaskActive: Boolean,
         /** An allowed Android app opened from the kiosk (AppUsage.openPkg). */
         val appOpen: Boolean,
-        /** PinSetupActivity is in front (first-run steps such as the screenshots step come before MainActivity). */
+        /** PinSetupActivity is in front. */
         val pinSetupInFront: Boolean = false,
     )
 

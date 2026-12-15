@@ -38,9 +38,6 @@ object HolDevicePlan {
     /** Visiting family's kiosk.policy.set is allowed when a personal account is signed in, or when this is a HOL device. */
     fun canSetLocalPolicy(signedIn: Boolean, holOn: Boolean) = signedIn || holOn
 
-    /** No screenshot capture or upload while House of Learning mode is on. */
-    fun allowScreenshot(holOn: Boolean) = !holOn
-
     fun isHolLogout(cmd: JSONObject?) = cmd?.optString("type") == "holLogout"
 
     /**
