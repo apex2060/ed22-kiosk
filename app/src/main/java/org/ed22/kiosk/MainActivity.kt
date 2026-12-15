@@ -242,7 +242,6 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this) {
             when {
-                ScreenshotSetup.isOpen(this@MainActivity) -> ScreenshotSetup.cancel(this@MainActivity) // leave setup: cancel, then start page
                 customView != null -> hideCustomView()
                 popup != null -> popup?.let { if (it.canGoBack()) it.goBack() else closePopup() }
                 webView.canGoBack() -> webView.goBack()
@@ -308,7 +307,6 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         handlePause(null, resumeOnly = true).let { (e, had) -> if (e == ParentPause.Entry.END && had) KioskPolicy.apply(this) }
         PlaySetup.onKioskInFront(this) // back from the parent's Google Play setup: lock again
-        ScreenshotSetup.onKioskInFront(this)
         RingDevice.attach()
         AppUsage.end(this)
         if (!::webView.isInitialized) return
@@ -604,7 +602,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // policy.locked, or the active child's screen time is up (the rest cover: when they can use it next).
-        if (isDestroyed || ScreenshotSetup.hidesCover(this) || !DeviceSync.coverUp(this)) {
+        if (isDestroyed || !DeviceSync.coverUp(this)) {
             if (lockOverlay != null) ScreenTime.tick(this, covered = false)
             removeLockOverlay()
             return
@@ -1003,11 +1001,6 @@ class MainActivity : AppCompatActivity() {
         if (customView != null) hideCustomView()
         closePopup()
         if (!::webView.isInitialized) return
-        // If screenshot setup is open, cancel it first (Home / goHome must not reload the setup URL).
-        if (ScreenshotSetup.isOpen(this)) {
-            ScreenshotSetup.cancel(this)
-            return
-        }
         webView.loadUrl(KioskConfig.START_URL)
     }
 

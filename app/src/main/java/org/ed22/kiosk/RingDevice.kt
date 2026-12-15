@@ -120,9 +120,9 @@ object RingDevice {
         return true
     }
 
-    /** Turn the screen on briefly ([holdMs], default 3 s). Used by ring and by screenshot setup. */
+    /** Turn the screen on briefly ([holdMs], default 3 s). Used by ring. */
     @Suppress("DEPRECATION")
-    fun wakeScreen(c: Context, holdMs: Long = ScreenshotSetupPlan.WAKE_MS) {
+    fun wakeScreen(c: Context, holdMs: Long = 3_000L) {
         try {
             val pm = c.getSystemService(PowerManager::class.java)
             wake = pm.newWakeLock(

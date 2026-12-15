@@ -112,6 +112,5 @@ class AppInstallPlanTest {
         assertFalse(noEpoch.run)
         assertFalse(RemoteCommands.decide(cmd, now.toString(), now, false) { true }.run)
         assertTrue("installApp" in RemoteCommands.FEATURES)
-        assertTrue("installApp" in RemoteCommands.features(fullScreen = false, sdk = 26))
     }
 }

@@ -66,12 +66,6 @@ class HolDevicePlanTest {
     }
 
     @Test
-    fun screenshotsAreSkippedWhileHolModeIsOn() {
-        assertTrue(HolDevicePlan.allowScreenshot(holOn = false))
-        assertFalse(HolDevicePlan.allowScreenshot(holOn = true))
-    }
-
-    @Test
     fun explorerReportFieldsAndAuditUseStudentFacingNamesOnly() {
         assertEquals(
             setOf("online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn"),

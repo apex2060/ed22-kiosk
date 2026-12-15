@@ -323,12 +323,6 @@ object DeviceSync {
                 reportRemote(cmd, r.ok, r.why)
                 reportStatus(app)
             }
-            // Remote screenshot (also while locked). Skipped entirely in House of Learning mode (name + current item only).
-            "screenshot" -> onMain { screenshot(cmd) }
-            "setupScreenshots" -> onMain {
-                val r = ScreenshotSetup.onCommand(app, RemoteCommands.id(cmd))
-                reportRemote(cmd, r.ok, r.why)
-            }
             // Install another app from an https APK (checks, progress and the result: AppInstall / AppInstallPlan).
             AppInstallPlan.TYPE -> AppInstall.onCommand(app, cmd, RemoteCommands.id(cmd)!!)
             // End the visiting family's session; keep the hol-device identity and hol.on.
@@ -349,51 +343,6 @@ object DeviceSync {
         if (auth.currentUser == null) return
         doc(docId).update("status.remote", RingPlan.remote(id, why == null, why ?: "", System.currentTimeMillis()))
             .addOnFailureListener { e -> Log.w(TAG, "status.remote update failed", e) }
-    }
-
-    /**
-     * policy.command screenshot: capture + encode off the main thread, set() the one items/screenshot subdoc (30 s max), then
-     * one update of status.screenshot (no url; `doc`) + status.remote. A failure writes only status.remote.
-     */
-    private fun screenshot(cmd: JSONObject) {
-        if (!HolDevicePlan.allowScreenshot(HolDevice.on(app))) {
-            Log.i(TAG, "Screenshot skipped (House of Learning device)")
-            return
-        }
-        val id = RemoteCommands.id(cmd) ?: return
-        val docId = deviceDocId(app)
-        if (uid() == null || docId == null) { Log.w(TAG, "screenshot: not signed in"); return }
-        val studentId = Prefs.activeStudentId(app)
-        fun fail(why: String) {
-            KioskLog.add(app, "screenshot", ScreenshotPlan.logLine(null, why))
-            if (auth.currentUser == null) return
-            doc(docId).update("status.remote", RingPlan.remote(id, false, why, System.currentTimeMillis()))
-                .addOnFailureListener { e -> Log.w(TAG, "status.remote update failed", e) }
-        }
-        // Don't let a capture wait for hours in the offline queue.
-        if (!hasNetwork()) return fail(ScreenshotPlan.WHY_OFFLINE)
-        Screenshot.take(app) { r ->
-            if (!r.ok) return@take fail(r.why)
-            if (auth.currentUser == null) return@take
-            val done = java.util.concurrent.atomic.AtomicBoolean(false)
-            val timeout = Runnable { if (done.compareAndSet(false, true)) fail(ScreenshotPlan.WHY_SLOW) }
-            handler.postDelayed(timeout, ScreenshotPlan.WRITE_TIMEOUT_MS)
-            val sub = ScreenshotPlan.subdoc(id, r.at, r.w, r.h, r.scope, r.app, studentId, r.jpeg, r.data, FieldValue.serverTimestamp())
-            doc(docId).collection(ScreenshotPlan.ITEMS).document(ScreenshotPlan.SUBDOC_ID).set(sub)
-                .addOnCompleteListener { t ->
-                    if (!done.compareAndSet(false, true)) return@addOnCompleteListener
-                    handler.removeCallbacks(timeout)
-                    if (!t.isSuccessful) {
-                        Log.w(TAG, "screenshot subdoc write failed", t.exception)
-                        return@addOnCompleteListener fail(ScreenshotPlan.WHY_SEND)
-                    }
-                    KioskLog.add(app, "screenshot", ScreenshotPlan.logLine(r.scope, "", r.jpeg.size))
-                    val fields = HashMap<String, Any?>()
-                    fields["status.screenshot"] = ScreenshotPlan.status(id, r.at, r.w, r.h, r.scope, r.app, studentId)
-                    fields["status.remote"] = RingPlan.remote(id, true, "", System.currentTimeMillis())
-                    doc(docId).update(fields).addOnFailureListener { e -> Log.w(TAG, "status.screenshot update failed", e) }
-                }
-        }
     }
 
     /** The default network has internet (not necessarily validated: Firestore may still reach the server). */
@@ -853,8 +802,7 @@ object DeviceSync {
             "deviceOwner" to KioskPolicy.isDeviceOwner(ctx),
             "policyNote" to enforcementNote,
             "timeZone" to ZoneId.systemDefault().id,
-            // 'screenshotFull' only while the accessibility service is connected (ShotService reports again when that changes).
-            "features" to RemoteCommands.features(ShotService.ready),
+            "features" to RemoteCommands.FEATURES,
             "screenLock" to ScreenLock.status(ctx),
             "policyRev" to policyRev(ctx),
             "policySource" to policySource(ctx),
@@ -870,9 +818,7 @@ object DeviceSync {
                 "deadline" to (s.deadline ?: 0L),
                 "remainingMs" to (s.remainingMs ?: 0L),
             ) },
-        ) + (Prefs.screenshotSetup(ctx)?.let {
-            mapOf("screenshotSetup" to ScreenshotSetup.status(ctx).toMap())
-        } ?: emptyMap()) + (AppInstall.state(ctx)?.let { mapOf("appInstall" to it.toMap()) } ?: emptyMap())
+        ) + (AppInstall.state(ctx)?.let { mapOf("appInstall" to it.toMap()) } ?: emptyMap())
     }
 
     private fun appsHash(apps: List<LauncherApp>): String {

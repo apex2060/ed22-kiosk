@@ -25,7 +25,7 @@ import org.json.JSONObject
  * a safety-net AlarmManager timer, boot / app start, or the parent menu.
  *
  * Does not call [DeviceSync.signOut] and does not clear [HolDevice] prefs (`hol.on` and the group path stay).
- * Screenshots stay allowed on a personal device; they are skipped while House of Learning mode is on.
+ * (There are no remote screenshots.)
  * Parent pauses (#15) are respected: ending a visit never reclaims the screen while the parent is in Settings
  * or has exited kiosk mode.
  */
@@ -171,7 +171,7 @@ object HolVisit {
         prefs(ctx).edit().putBoolean(KEY_LOAD_HOME, true).commit()
         MainActivity.current?.goHome()
 
-        // 8. House doc: cleared visit, no current child. Screenshots are left as they are.
+        // 8. House doc: cleared visit, no current child.
         val at = System.currentTimeMillis()
         val ended = HolPlan.endedStatus(at, why)
         prefs(ctx).edit().putString(KEY_LAST, JSONObject(mapOf("at" to at, "why" to why)).toString())
@@ -191,7 +191,7 @@ object HolVisit {
 
     /**
      * kiosk.hol.report({name, endsAtMs, activeStudentId, current, remote}): write the house doc as the house.
-     * Does not copy tool-usage totals. Screenshots stay allowed (studentId on status.screenshot is unchanged).
+     * Does not copy tool-usage totals.
      */
     fun report(ctx: Context, args: JSONObject): JSONObject {
         val c = ctx.applicationContext

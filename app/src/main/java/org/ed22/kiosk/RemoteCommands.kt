@@ -27,8 +27,6 @@ object RemoteCommands {
         // status.appUsageByChild entries carry lastMs (when the app was last used that day); launches under 15 s are left out of
         // the report (still counted for limits) (AppUsage).
         "usageLastUsed",
-        // policy.command screenshot -> status.screenshot {id, at, w, h, scope, app, studentId, doc} (at least Little Explorer's own window).
-        "screenshot",
         // House of Learning device: visiting family's rules, kiosk.hol.end / setVisit / report, status.hol.
         "hol",
         // Web filter through Private DNS: policy.dns applied, status.dns reported (DnsPlan / DnsFilter).
@@ -40,25 +38,12 @@ object RemoteCommands {
         AppInstallPlan.FEATURE,
     )
 
-    /** Listed only while the accessibility service can capture the whole screen (Android 11+, enabled and connected). */
-    const val FULL_SCREEN_FEATURE = "screenshotFull"
-
-    /** Listed on Android 11+ so /me and /mobile know setupScreenshots exists (independent of ShotService). */
-    const val SETUP_SCREENSHOTS_FEATURE = ScreenshotSetupPlan.FEATURE
-
-    /** `status.features` at report time. [sdk] is Build.VERSION.SDK_INT on the device. */
-    fun features(fullScreen: Boolean, sdk: Int = android.os.Build.VERSION.SDK_INT): List<String> =
-        FEATURES + listOfNotNull(
-            FULL_SCREEN_FEATURE.takeIf { fullScreen },
-            SETUP_SCREENSHOTS_FEATURE.takeIf { sdk >= ScreenshotPlan.FULL_SCREEN_SDK },
-        )
-
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */
-    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "screenshot", "holLogout", "playWindow", "playWindowClose", "setupScreenshots", AppInstallPlan.TYPE)
+    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "holLogout", "playWindow", "playWindowClose", AppInstallPlan.TYPE)
 
     /** Timed commands that also run while the device is locked (a lost device must ring; the parent may want to see the lock screen;
      *  an install runs in the background and opens nothing). */
-    val RING_TYPES = setOf("ring", "ringStop", "screenshot", "holLogout", "setupScreenshots", AppInstallPlan.TYPE)
+    val RING_TYPES = setOf("ring", "ringStop", "holLogout", AppInstallPlan.TYPE)
 
     /** [run] = do it; [handled] = remember the id so it never runs again; [reason] for the log when not run. */
     data class Decision(val run: Boolean, val handled: Boolean, val reason: String)

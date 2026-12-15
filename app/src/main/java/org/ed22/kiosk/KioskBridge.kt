@@ -92,7 +92,6 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     /** kiosk.on('dns', s): the web filter's status changed (s.paused / s.text for parent mode). */
     private val dnsListener: (JSONObject) -> Unit = { s -> emit("dns", s) }
     private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
-    private val screenshotSetupListener: (JSONObject) -> Unit = { s -> emit("screenshotSetup", s) }
     private val appInstallListener: (JSONObject) -> Unit = { s -> emit("appInstall", s) }
     private val timeWarnListener: (Int) -> Unit = { left -> emit("deviceTimeWarning", JSONObject().put("minutesLeft", left)) }
 
@@ -132,7 +131,6 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.timeListeners += timeListener
         DnsFilter.listeners += dnsListener
         PlaySetup.listeners += playListener
-        ScreenshotSetup.listeners += screenshotSetupListener
         AppInstall.listeners += appInstallListener
         DeviceSync.timeWarnListeners += timeWarnListener
     }
@@ -165,7 +163,6 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.timeListeners -= timeListener
         DnsFilter.listeners -= dnsListener
         PlaySetup.listeners -= playListener
-        ScreenshotSetup.listeners -= screenshotSetupListener
         AppInstall.listeners -= appInstallListener
         DeviceSync.timeWarnListeners -= timeWarnListener
         sensors.clearAll()
@@ -325,12 +322,6 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             "playOpen" -> call.ok(PlaySetup.open(activity, (args.opt("minutes") as? Number)?.toInt()))
             "playClose" -> call.ok(PlaySetup.close(activity))
             "playStatus" -> call.ok(PlaySetup.statusJson(activity))
-            "setupScreenshotsStart" -> call.ok(ScreenshotSetup.start(activity))
-            "setupScreenshotsStatus" -> call.ok(ScreenshotSetup.statusJson(activity))
-            "setupScreenshotsTryGrant" -> call.ok(ScreenshotSetup.tryGrant(activity))
-            "setupScreenshotsOpenAccessibility" -> call.ok(ScreenshotSetup.openAccessibility(activity))
-            "setupScreenshotsOpenAppInfo" -> call.ok(ScreenshotSetup.openAppInfo(activity))
-            "setupScreenshotsCancel" -> call.ok(ScreenshotSetup.cancel(activity))
             "midiOpen" -> {
                 midiProxy = call.proxy
                 midi.open(args, { call.ok(it) }, { call.fail(it) })
