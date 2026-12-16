@@ -85,7 +85,7 @@ object DeviceInfo {
         val result = JSONObject()
             .put("enabled", wm.isWifiEnabled)
             .put("connected", connected)
-        if (!connected) return result
+        if (!connected) return result.put("ssid", JSONObject.NULL).put("signal", JSONObject.NULL)
         // The SSID is only readable with location permission and location turned on.
         val ssid = info.ssid?.removeSurrounding("\"")?.takeUnless { it == "<unknown ssid>" }
         val ip = cm.getLinkProperties(wifiNetwork)?.linkAddresses
@@ -99,6 +99,7 @@ object DeviceInfo {
             .put("ssid", ssid ?: JSONObject.NULL)
             .put("bssid", info.bssid?.takeUnless { it == "02:00:00:00:00:00" } ?: JSONObject.NULL)
             .put("rssi", info.rssi)
+            .put("signal", QuickSettingsPlan.signal(info.rssi))
             .put("signalLevel", signal)
             .put("linkSpeedMbps", info.linkSpeed)
             .put("frequencyMhz", info.frequency)

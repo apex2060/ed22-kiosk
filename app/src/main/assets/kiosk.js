@@ -64,7 +64,8 @@
     /** Low-level access to any native method: kiosk.call('getBattery'). */
     call: call,
 
-    /** Subscribe to pushed events: 'battery', 'network', 'nfc', 'speech', 'focus', 'screen', 'policy', 'apps'. */
+    /** Subscribe to pushed events: 'battery', 'network', 'nfc', 'speech', 'focus', 'screen', 'policy', 'apps',
+     *  'brightness', 'volume', 'quickSettings'. */
     on: function (event, fn) { (listeners[event] = listeners[event] || []).push(fn); },
     off: function (event, fn) {
       var list = listeners[event];
@@ -208,7 +209,17 @@
     },
     setBrightness: function (level) { return call('setBrightness', { level: level }); },
     getVolume: method('getVolume'),
-    setVolume: function (level, stream) { return call('setVolume', { level: level, stream: stream || 'music' }); },
+    // No stream: /mobile's panel (media volume), resolves {level, muted}. With a stream: resolves the per-stream map.
+    setVolume: function (level, stream) { return call('setVolume', stream ? { level: level, stream: stream } : { level: level }); },
+    setMuted: function (muted) { return call('setMuted', { muted: !!muted }); },
+    // /mobile's quick settings panel (same contract as the laptop's window.linux). Setters work only on ed22.org/mobile.
+    getQuickSettings: method('getQuickSettings'),
+    getBrightness: method('getBrightness'),
+    // The tablet cannot scan or join Wi-Fi (allowed.wifi is always false); kept so the contract matches the laptop.
+    wifi: {
+      list: function () { return Promise.reject(new Error('unsupported')); },
+      connect: function () { return Promise.reject(new Error('unsupported')); }
+    },
     setKeepScreenOn: function (on) { return call('setKeepScreenOn', { on: on !== false }); },
     setTorch: function (on) { return call('setTorch', { on: on !== false }); },
     setOrientation: function (orientation) { return call('setOrientation', { orientation: orientation }); },

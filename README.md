@@ -347,7 +347,7 @@ if (window.kiosk) {
 | `kiosk.getNetwork()` | `{connected: bool, type: 'wifi'\|'cellular'\|'ethernet'\|'none', metered: bool}`, plus extras `online` (internet verified), `downstreamKbps, upstreamKbps`. A VPN reports its underlying type. Any other transport that has internet reports `wifi` |
 | `kiosk.getScreen()` | `{on: bool, brightness: 0-1 float or -1 (system default), orientation: 'portrait'\|'landscape'}` |
 | `kiosk.isInFocus()` | `true` when the kiosk window has input focus (`false` while, for example, the parent PIN dialog is open) |
-| `kiosk.getWifi()` | `{enabled, connected, ssid, bssid, rssi, signalLevel (0-4), linkSpeedMbps, frequencyMhz, ipAddress}` |
+| `kiosk.getWifi()` | `{connected, ssid, signal (0-100)}` (`ssid` / `signal` are `null` when not connected), plus extras `enabled, bssid, rssi, signalLevel (0-4), linkSpeedMbps, frequencyMhz, ipAddress` |
 | `kiosk.getDevice()` | `{deviceId, serial, manufacturer, brand, model, device, androidVersion, sdkInt, securityPatch, appVersion, isDeviceOwner, lockTaskActive, locale, timeZone, uptimeMs, screen}` |
 | `kiosk.getStorage()` | `{totalBytes, freeBytes}` |
 | `kiosk.getMemory()` | `{totalBytes, availableBytes, lowMemory}` |
@@ -367,6 +367,9 @@ kiosk.on('dns', s => ...);       // the web filter's status changed (same shape 
 kiosk.on('play', s => ...);      // the Google Play setup window opened or locked again ({open, deadline, remainingMs})
 kiosk.on('midi', m => ...);      // {data: [bytes]} one MIDI message from the open device (see MIDI; sent to the frame that opened it)
 kiosk.on('midiClose', () => ...); // the open MIDI device went away
+kiosk.on('brightness', b => ...); // after kiosk.setBrightness (same shape as getBrightness)
+kiosk.on('volume', v => ...);    // after kiosk.setVolume / setMuted: {level, muted} of the media stream
+kiosk.on('quickSettings', a => ...); // the parent changed quickSettings (the allowed object, see Quick settings)
 kiosk.off('battery', handler);
 ```
 
@@ -488,8 +491,11 @@ await kiosk.midi.close();
 | Call | Effect |
 | --- | --- |
 | `kiosk.vibrate(ms)` or `kiosk.vibrate([on, off, on, ...])` | Vibrate |
-| `kiosk.setBrightness(level)` | Kiosk screen brightness, `0.0`-`1.0` (values below 0.01 become 0.01); `-1` returns to the system setting |
-| `kiosk.getVolume()` / `kiosk.setVolume(0.0-1.0, stream)` | `stream` is `music` (default), `ring`, `alarm`, `notification`, `system` or `call` |
+| `kiosk.getBrightness()` | `{supported: true, level: 0-1, min: 0.05, step: 0.05}`: the kiosk window's brightness, or the system setting while the window does not override it |
+| `kiosk.setBrightness(level)` | Kiosk screen brightness, clamped to `0.05`-`1.0` and rounded to `0.05`; `-1` returns to the system setting. Resolves `getBrightness()`. Only on /mobile (see [Quick settings](#quick-settings)) |
+| `kiosk.getVolume()` / `kiosk.setVolume(0.0-1.0, stream)` | `{music, ring, alarm, notification, system, call}` levels 0-1; `setVolume` with a `stream` sets that stream and resolves the same map |
+| `kiosk.setVolume(0.0-1.0)` / `kiosk.setMuted(bool)` | Media volume (no `stream`), or mute it; both resolve `{level, muted}` of the media stream. Only on /mobile |
+| `kiosk.getQuickSettings()` | /mobile's quick settings panel in one call (see [Quick settings](#quick-settings)) |
 | `kiosk.setKeepScreenOn(true/false)` | Keep the screen awake (on by default) |
 | `kiosk.setTorch(true/false)` | Flashlight |
 | `kiosk.setOrientation('portrait'/'landscape'/'auto')` | Lock or free screen rotation |
@@ -516,6 +522,24 @@ await kiosk.midi.close();
 | `kiosk.play.status()` | `{open, deadline, remainingMs}` (`deadline` / `remainingMs` are `null` when closed) |
 
 | `kiosk.call(method, args)` | Low-level access to any of the above by name |
+
+### Quick settings
+
+/mobile's quick settings panel uses the same contract as the laptops' `window.linux` (ed22
+`laptop-quick-settings/BRIDGE-SPEC.md`). The parent sets `quickSettings` at the top level of the device doc
+(`{brightness: true, volume: true, wifi: false, switchAccounts: false, studentIds: []}`; missing keys are these
+defaults). The app keeps the last value it saw (works offline) and fires `kiosk.on('quickSettings', allowed)` when it
+changes. `status.features` lists `quickSettings`.
+
+`kiosk.getQuickSettings()` never rejects and resolves
+`{allowed: {brightness, volume, wifi: false, switchAccounts, studentIds}, brightness, volume, wifi, network: {online, type}, activeStudentId}`
+(`brightness` as `getBrightness()`, `volume` as `{level, muted}`, `wifi` as `getWifi()`, `type` as `getNetwork()`). The tablet
+cannot scan or join Wi-Fi, so `allowed.wifi` is always `false` and `kiosk.wifi.list()` / `kiosk.wifi.connect()` reject `unsupported`.
+
+The setters (`setBrightness`, `setVolume` with or without a stream, `setMuted`) run only from the top frame of an
+ed22.org page whose path is `/mobile` (the WebView's current URL, so a pushState away counts); elsewhere they reject
+`not mobile`. Then they reject `not allowed` when the parent turned that control off. `switchAccounts` / `studentIds`
+are for /mobile, which switches with `kiosk.setActiveChild` and asks for the PINs. Ring my device is native and not affected.
 
 [`docs/kiosk-test.html`](docs/kiosk-test.html) exercises every call. Host it anywhere on
 ed22.org and open it in the kiosk.
