@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -94,6 +95,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
     private val appInstallListener: (JSONObject) -> Unit = { s -> emit("appInstall", s) }
     private val timeWarnListener: (Int) -> Unit = { left -> emit("deviceTimeWarning", JSONObject().put("minutesLeft", left)) }
+    private val quickSettingsListener: (QuickSettingsPlan.Allowed) -> Unit = { a -> emit("quickSettings", a.toJson()) }
 
     private inner class Call(val id: Int, val proxy: JavaScriptReplyProxy) {
         fun ok(result: Any? = true) =
@@ -133,6 +135,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         PlaySetup.listeners += playListener
         AppInstall.listeners += appInstallListener
         DeviceSync.timeWarnListeners += timeWarnListener
+        DeviceSync.quickSettingsListeners += quickSettingsListener
     }
 
     fun onNavigation(webView: WebView, url: String) {
@@ -165,6 +168,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         PlaySetup.listeners -= playListener
         AppInstall.listeners -= appInstallListener
         DeviceSync.timeWarnListeners -= timeWarnListener
+        DeviceSync.quickSettingsListeners -= quickSettingsListener
         sensors.clearAll()
         midi.destroy()
         try {
@@ -199,6 +203,11 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         if (isMainFrame && view === activity.webView && msg.optString("method") == "appsList") activity.setPageHasAppsUi(true)
         val call = Call(msg.optInt("id", -1), replyProxy)
         val args = msg.optJSONObject("args") ?: JSONObject()
+        // Quick-settings setters: only the top frame of ed22.org/mobile, and only what the parent allowed (view.url follows pushState).
+        QuickSettingsPlan.gate(msg.optString("method"), DeviceSync.quickSettings(activity), isMainFrame, view.url)?.let {
+            call.fail(it)
+            return
+        }
         try {
             handle(msg.optString("method"), args, call)
         } catch (e: Exception) {
@@ -224,9 +233,12 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             "getPermissions" -> call.ok(permissionStatus())
             "requestPermissions" -> requestPermissions(args, call)
             "vibrate" -> call.ok(vibrate(args))
+            "getQuickSettings" -> call.ok(quickSettings())
+            "getBrightness" -> call.ok(brightness())
             "setBrightness" -> call.ok(setBrightness(args.optDouble("level", -1.0)))
             "getVolume" -> call.ok(volumes())
             "setVolume" -> call.ok(setVolume(args))
+            "setMuted" -> call.ok(setMuted(args.optBoolean("muted")))
             "setKeepScreenOn" -> call.ok(setKeepScreenOn(args.optBoolean("on", true)))
             "setTorch" -> call.ok(setTorch(args.optBoolean("on", true)))
             "setOrientation" -> call.ok(setOrientation(args.optString("orientation", "auto")))
@@ -489,15 +501,49 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         return true
     }
 
-    private fun setBrightness(level: Double): Boolean {
+    /** /mobile's panel in one call (BRIDGE-SPEC Snapshot); allowed.wifi is always false here. */
+    private fun quickSettings(): JSONObject {
+        val network = DeviceInfo.network(activity)
+        return JSONObject()
+            .put("allowed", DeviceSync.quickSettings(activity).toJson())
+            .put("brightness", brightness())
+            .put("volume", volume())
+            .put("wifi", DeviceInfo.wifi(activity))
+            .put("network", JSONObject().put("online", network.optBoolean("online")).put("type", network.optString("type")))
+            .put("activeStudentId", Prefs.activeStudentId(activity) ?: JSONObject.NULL)
+    }
+
+    /** The kiosk window's brightness, or the system setting (0-255) while the window does not override it. */
+    private fun brightness(): JSONObject {
+        val own = activity.window.attributes.screenBrightness
+        val level = if (own >= 0) own.toDouble()
+            else Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255.0
+        return QuickSettingsPlan.brightness(level)
+    }
+
+    /** -1 returns to the system setting; otherwise clamped to min..1 and rounded to the step. Resolves the read-back. */
+    private fun setBrightness(level: Double): JSONObject {
         val attrs = activity.window.attributes
         attrs.screenBrightness = if (level < 0) {
             WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         } else {
-            level.coerceIn(0.01, 1.0).toFloat()
+            QuickSettingsPlan.brightnessLevel(level).toFloat()
         }
         activity.window.attributes = attrs
-        return true
+        return brightness().also { emit("brightness", it) }
+    }
+
+    /** The panel's Volume: the media stream. */
+    private fun volume(): JSONObject {
+        val am = activity.getSystemService(AudioManager::class.java)
+        val s = AudioManager.STREAM_MUSIC
+        return QuickSettingsPlan.volume(am.getStreamVolume(s), am.getStreamMaxVolume(s), am.isStreamMute(s))
+    }
+
+    private fun setMuted(muted: Boolean): JSONObject {
+        activity.getSystemService(AudioManager::class.java)
+            .adjustStreamVolume(AudioManager.STREAM_MUSIC, if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE, 0)
+        return volume().also { emit("volume", it) }
     }
 
     private fun volumes(): JSONObject {
@@ -510,13 +556,15 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         }
     }
 
+    /** With a stream: the old per-stream form, resolving [volumes]. Without: the panel's media volume, resolving [volume]. */
     private fun setVolume(args: JSONObject): JSONObject {
         val name = args.optString("stream", "music")
         val stream = VOLUME_STREAMS[name] ?: throw IllegalArgumentException("Unknown volume stream: $name")
         val am = activity.getSystemService(AudioManager::class.java)
         val max = am.getStreamMaxVolume(stream)
         am.setStreamVolume(stream, (args.optDouble("level", 0.5).coerceIn(0.0, 1.0) * max).roundToInt(), 0)
-        return volumes()
+        val now = volume().also { emit("volume", it) }
+        return if (args.has("stream")) volumes() else now
     }
 
     private fun setKeepScreenOn(on: Boolean): Boolean = activity.setKeepScreenOnWanted(on)

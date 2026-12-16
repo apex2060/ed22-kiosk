@@ -56,6 +56,8 @@ object DeviceSync {
     private const val KEY_TITLE = "title"
     /** The policy pushed by the page with kiosk.policy.set (see [setLocalPolicy]). */
     private const val KEY_LOCAL_POLICY = "localPolicy"
+    /** The doc's top-level quickSettings, normalized (QuickSettingsPlan), so /mobile's panel works offline. */
+    private const val KEY_QUICK = "quickSettings"
     private const val KEY_COMMAND = "lastCommandId"
     /** Hash of the installedApps last written to the device doc (packages + versionCodes + labels). */
     private const val KEY_APPS_HASH = "installedAppsHash"
@@ -178,7 +180,7 @@ object DeviceSync {
         auth.signOut()
         // Visit timers are cleared; the parent-menu hol.on flag and group path are in a different file and stay.
         HolVisit.clearLocal(app)
-        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
+        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
         listenerStatus = "Not signed in"
         applyPolicy()
     }
@@ -246,6 +248,12 @@ object DeviceSync {
                 .putString(KEY_POLICY, policy.toString())
                 .putString(KEY_TITLE, DeviceTitlePlan.clean(snap.get("title")))
                 .apply()
+            // /mobile's quick settings panel: the parent's top-level quickSettings; kiosk.on('quickSettings') when it changes.
+            val quick = QuickSettingsPlan.allowed(toJson(snap.get("quickSettings")) as? JSONObject)
+            if (quick != quickSettings(app)) {
+                prefs(app).edit().putString(KEY_QUICK, quick.toJson().toString()).apply()
+                quickSettingsListeners.toList().forEach { runCatching { it(quick) } }
+            }
             // Web filter: policy.dns always comes from the doc (kiosk.policy.set never carries it) and is kept in its own
             // prefs, which sign-out and the HOL visit wipe leave alone. Before applyPolicy, so the browser limits are current.
             DnsFilter.onDocPolicy(app, policy.optJSONObject("dns"))
@@ -440,6 +448,12 @@ object DeviceSync {
         if (!sid.isNullOrEmpty() && !timeState(ctx, now).allowed) return states.mapValues { Rules.State(false, "deviceTime") }
         return states
     }
+
+    /** The parent's quick settings for /mobile's panel (defaults until the doc has been seen). */
+    fun quickSettings(ctx: Context): QuickSettingsPlan.Allowed = QuickSettingsPlan.load(prefs(ctx).getString(KEY_QUICK, null))
+
+    /** Called with the new [quickSettings] when the parent changes them (kiosk.on('quickSettings')). */
+    val quickSettingsListeners = mutableSetOf<(QuickSettingsPlan.Allowed) -> Unit>()
 
     // --- device-wide screen time (policy.deviceTime, DeviceTime + ScreenTime) ---
 

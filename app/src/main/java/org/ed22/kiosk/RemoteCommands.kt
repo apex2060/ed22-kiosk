@@ -36,6 +36,8 @@ object RemoteCommands {
         // policy.command installApp / kiosk.apps.install: download an https APK, verify sha256 + package (+ pinned cert),
         // install silently as device owner; progress in status.appInstall (AppInstallPlan).
         AppInstallPlan.FEATURE,
+        // kiosk.getQuickSettings + gated setters for /mobile's panel; the device doc's top-level quickSettings (QuickSettingsPlan).
+        QuickSettingsPlan.FEATURE,
     )
 
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */
