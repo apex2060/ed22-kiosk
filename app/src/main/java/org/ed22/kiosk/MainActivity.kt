@@ -321,6 +321,7 @@ class MainActivity : AppCompatActivity() {
         webView.onResume()
         bridge.onResume()
         refreshAppsButton()
+        pageSleepScreenOn()
         if (lockOverlay != null) {
             val now = SystemClock.uptimeMillis()
             if (isScreenInteractive() && (!lockIdle.screenOn || lockIdle.asleep)) {
@@ -529,6 +530,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        applyLockIdle(lockIdle.destroyed())
         NetworkWatch.listeners -= networkBackListener
         // recreate() (renderer rebuild) and rotation set isChangingConfigurations; a parent's Exit sets maintenance first.
         if (::webView.isInitialized && !isChangingConfigurations && CrashGuard.shouldOwnScreen(this)) {
@@ -601,8 +603,8 @@ class MainActivity : AppCompatActivity() {
             handler.post { if (!isDestroyed) updateLockOverlay() }
             return
         }
-        // policy.locked, or the active child's screen time is up (the rest cover: when they can use it next).
-        if (isDestroyed || !DeviceSync.coverUp(this)) {
+        // Native lock cover is for parent lock (policy.locked) only; screen time uses /mobile's lock picker.
+        if (isDestroyed || !DeviceSync.locked(this)) {
             if (lockOverlay != null) ScreenTime.tick(this, covered = false)
             removeLockOverlay()
             return
@@ -616,6 +618,8 @@ class MainActivity : AppCompatActivity() {
         val first = lockOverlay == null
         if (first) {
             lockIdle.noteScreen(isScreenInteractive())
+            // Parent lock applied while the screen is on after a page screen-off whose wake was missed.
+            if (lockIdle.pageSleeping && isScreenInteractive()) applyLockIdle(lockIdle.screenOn(SystemClock.uptimeMillis()))
             val d = resources.displayMetrics.density
             fun dp(v: Int) = (v * d).toInt()
             val name = android.widget.TextView(this).apply {
@@ -929,6 +933,29 @@ class MainActivity : AppCompatActivity() {
         keepScreenOnWanted = on
         syncKeepScreenOn()
         return on
+    }
+
+    /**
+     * kiosk.screenOff: turns the screen off the way the lock cover's idle does. It suspends
+     * "stay on while plugged in" and drops FLAG_KEEP_SCREEN_ON first, and both come back on wake.
+     * Does nothing while Ring my device rings, or when the screen is already off.
+     */
+    fun screenOffFromPage(): Boolean {
+        if (isDestroyed || RingDevice.active || !isScreenInteractive()) return false
+        if (stayOnToRestore == null) stayOnToRestore = KioskPolicy.suspendStayOnWhilePluggedIn(this)
+        applyLockIdle(lockIdle.pageScreenOff())
+        val ok = KioskPolicy.sleepScreen(this)
+        if (!ok) {
+            android.util.Log.w("MainActivity", "kiosk.screenOff: this device cannot turn the screen off")
+            applyLockIdle(lockIdle.pageSleepFailed())
+        }
+        return ok
+    }
+
+    /** Wake after a page screen-off, for when the cover (and its screen receiver) is not up. */
+    fun pageSleepScreenOn() {
+        if (isDestroyed || lockOverlay != null || !lockIdle.pageSleeping || !isScreenInteractive()) return
+        applyLockIdle(lockIdle.screenOn(SystemClock.uptimeMillis()))
     }
 
     fun parentDialogShown() {

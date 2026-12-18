@@ -9,34 +9,34 @@ import org.junit.Test
 
 /**
  * The lock-cover idle timer, without a device. Times are milliseconds on an injected clock.
- * 5_000 is the idle limit. Nothing here turns the screen off unless the cover is up,
+ * 10_000 is the idle limit. Nothing here turns the screen off unless the cover is up,
  * the screen is on, and no parent UI is in front.
  */
 class LockIdleTest {
     @Test
-    fun idleIsFiveSeconds() {
-        assertEquals(5_000L, LockIdle.IDLE_MS)
+    fun idleIsTenSeconds() {
+        assertEquals(10_000L, LockIdle.IDLE_MS)
     }
 
     @Test
     fun coverCountsDownThenRequestsARealSleep() {
         val idle = LockIdle()
         val shown = idle.coverShown(0)
-        assertEquals(5_000L, shown.nextDelayMs)
+        assertEquals(10_000L, shown.nextDelayMs)
         assertFalse(shown.turnScreenOff)
-        assertEquals(5_000L, idle.deadline())
+        assertEquals(10_000L, idle.deadline())
 
-        val early = idle.alarm(4_999)
+        val early = idle.alarm(9_999)
         assertFalse(early.turnScreenOff)
         assertEquals(1L, early.nextDelayMs)
 
-        val due = idle.alarm(5_000)
+        val due = idle.alarm(10_000)
         assertTrue(due.turnScreenOff)
         assertTrue(idle.sleepPending)
         assertTrue(idle.stayOnSuspended)
         assertFalse(idle.windowShouldStayOn(wanted = true))
 
-        assertFalse(idle.alarm(5_000).turnScreenOff)
+        assertFalse(idle.alarm(10_000).turnScreenOff)
 
         val slept = idle.sleepResult(ok = true)
         assertFalse(slept.turnScreenOff)
@@ -55,15 +55,15 @@ class LockIdleTest {
         val touch = idle.touch(4_000)
         assertFalse(touch.turnScreenOff)
         assertTrue(idle.coverVisible)
-        assertEquals(9_000L, idle.deadline())
-        assertEquals(5_000L, touch.nextDelayMs)
+        assertEquals(14_000L, idle.deadline())
+        assertEquals(10_000L, touch.nextDelayMs)
 
         assertFalse(idle.alarm(5_000).turnScreenOff)
-        assertEquals(4_000L, idle.alarm(5_000).nextDelayMs)
-        val justBefore = idle.alarm(8_999)
+        assertEquals(9_000L, idle.alarm(5_000).nextDelayMs)
+        val justBefore = idle.alarm(13_999)
         assertFalse(justBefore.turnScreenOff)
         assertEquals(1L, justBefore.nextDelayMs)
-        assertTrue(idle.alarm(9_000).turnScreenOff)
+        assertTrue(idle.alarm(14_000).turnScreenOff)
     }
 
     @Test
@@ -71,11 +71,11 @@ class LockIdleTest {
         val idle = LockIdle()
         idle.coverShown(0)
         val again = idle.coverShown(2_000)
-        assertEquals(3_000L, again.nextDelayMs)
-        assertEquals(5_000L, idle.deadline())
+        assertEquals(8_000L, again.nextDelayMs)
+        assertEquals(10_000L, idle.deadline())
         assertFalse(again.turnScreenOff)
-        assertFalse(idle.alarm(4_999).turnScreenOff)
-        assertTrue(idle.alarm(5_000).turnScreenOff)
+        assertFalse(idle.alarm(9_999).turnScreenOff)
+        assertTrue(idle.alarm(10_000).turnScreenOff)
     }
 
     @Test
@@ -118,8 +118,8 @@ class LockIdleTest {
         assertFalse(on.turnScreenOff)
         assertTrue(on.restorePluggedStayOn)
         assertTrue(on.refreshClock)
-        assertEquals(5_000L, on.nextDelayMs)
-        assertEquals(35_000L, idle.deadline())
+        assertEquals(10_000L, on.nextDelayMs)
+        assertEquals(40_000L, idle.deadline())
         assertFalse(idle.asleep)
         assertTrue(idle.windowShouldStayOn(wanted = false))
 
@@ -127,8 +127,8 @@ class LockIdleTest {
         assertFalse(again.turnScreenOff)
         assertFalse(again.restorePluggedStayOn)
         assertFalse(again.refreshClock)
-        assertEquals(35_000L, idle.deadline())
-        val early = idle.alarm(34_999)
+        assertEquals(40_000L, idle.deadline())
+        val early = idle.alarm(39_999)
         assertFalse(early.turnScreenOff)
         assertEquals(1L, early.nextDelayMs)
     }
@@ -141,12 +141,12 @@ class LockIdleTest {
         assertFalse(idle.alarm(5_000).turnScreenOff)
         assertNull(idle.deadline())
         val on = idle.screenOn(40_000)
-        assertEquals(5_000L, on.nextDelayMs)
-        assertEquals(45_000L, idle.deadline())
+        assertEquals(10_000L, on.nextDelayMs)
+        assertEquals(50_000L, idle.deadline())
         assertTrue(on.refreshClock)
         assertFalse(on.turnScreenOff)
-        assertFalse(idle.alarm(44_999).turnScreenOff)
-        assertTrue(idle.alarm(45_000).turnScreenOff)
+        assertFalse(idle.alarm(49_999).turnScreenOff)
+        assertTrue(idle.alarm(50_000).turnScreenOff)
     }
 
     @Test
@@ -160,10 +160,10 @@ class LockIdleTest {
         val on = idle.screenOn(1_000)
         assertFalse(on.turnScreenOff)
         assertTrue(on.refreshClock)
-        assertEquals(5_000L, on.nextDelayMs)
-        assertEquals(6_000L, idle.deadline())
-        assertFalse(idle.alarm(5_999).turnScreenOff)
-        assertTrue(idle.alarm(6_000).turnScreenOff)
+        assertEquals(10_000L, on.nextDelayMs)
+        assertEquals(11_000L, idle.deadline())
+        assertFalse(idle.alarm(10_999).turnScreenOff)
+        assertTrue(idle.alarm(11_000).turnScreenOff)
     }
 
     @Test
@@ -178,19 +178,19 @@ class LockIdleTest {
         assertNull(idle.deadline())
 
         val closed = idle.dialogClosed(8_000)
-        assertEquals(5_000L, closed.nextDelayMs)
-        assertEquals(13_000L, idle.deadline())
-        val early = idle.alarm(12_999)
+        assertEquals(10_000L, closed.nextDelayMs)
+        assertEquals(18_000L, idle.deadline())
+        val early = idle.alarm(17_999)
         assertFalse(early.turnScreenOff)
         assertEquals(1L, early.nextDelayMs)
-        assertTrue(idle.alarm(13_000).turnScreenOff)
+        assertTrue(idle.alarm(18_000).turnScreenOff)
     }
 
     @Test
     fun dialogCancelsAPendingSleepAndRestoresStayOn() {
         val idle = LockIdle()
         idle.coverShown(0)
-        assertTrue(idle.alarm(5_000).turnScreenOff)
+        assertTrue(idle.alarm(10_000).turnScreenOff)
         val opened = idle.dialogOpened()
         assertFalse(idle.sleepPending)
         assertTrue(opened.restorePluggedStayOn)
@@ -204,16 +204,16 @@ class LockIdleTest {
     fun touchCancelsAPendingSleepWithoutLeavingTheCover() {
         val idle = LockIdle()
         idle.coverShown(0)
-        idle.alarm(5_000)
-        val touch = idle.touch(5_100)
+        idle.alarm(10_000)
+        val touch = idle.touch(10_100)
         assertFalse(idle.sleepPending)
         assertTrue(touch.restorePluggedStayOn)
         assertFalse(touch.turnScreenOff)
         assertTrue(idle.coverVisible)
-        assertEquals(10_100L, idle.deadline())
+        assertEquals(20_100L, idle.deadline())
         assertTrue(idle.windowShouldStayOn(wanted = true))
-        assertFalse(idle.alarm(10_099).turnScreenOff)
-        assertTrue(idle.alarm(10_100).turnScreenOff)
+        assertFalse(idle.alarm(20_099).turnScreenOff)
+        assertTrue(idle.alarm(20_100).turnScreenOff)
     }
 
     @Test
@@ -235,8 +235,8 @@ class LockIdleTest {
         val resumed = idle.resumed(31_000)
         assertFalse(resumed.turnScreenOff)
         assertTrue(resumed.refreshClock)
-        assertEquals(5_000L, resumed.nextDelayMs)
-        assertEquals(36_000L, idle.deadline())
+        assertEquals(10_000L, resumed.nextDelayMs)
+        assertEquals(41_000L, idle.deadline())
         assertFalse(idle.held)
     }
 
@@ -245,28 +245,28 @@ class LockIdleTest {
         val idle = LockIdle()
         idle.coverShown(0)
         val resumed = idle.resumed(2_000)
-        assertEquals(3_000L, resumed.nextDelayMs)
-        assertEquals(5_000L, idle.deadline())
+        assertEquals(8_000L, resumed.nextDelayMs)
+        assertEquals(10_000L, idle.deadline())
         assertTrue(resumed.refreshClock)
         assertFalse(resumed.turnScreenOff)
-        assertFalse(idle.alarm(4_999).turnScreenOff)
-        assertTrue(idle.alarm(5_000).turnScreenOff)
+        assertFalse(idle.alarm(9_999).turnScreenOff)
+        assertTrue(idle.alarm(10_000).turnScreenOff)
     }
 
     @Test
     fun pauseCancelsAPendingSleep() {
         val idle = LockIdle()
         idle.coverShown(0)
-        idle.alarm(5_000)
+        idle.alarm(10_000)
         val paused = idle.paused()
         assertFalse(idle.sleepPending)
         assertTrue(idle.held)
         assertTrue(paused.restorePluggedStayOn)
         assertFalse(idle.alarm(5_000).turnScreenOff)
-        val resumed = idle.resumed(6_000)
+        val resumed = idle.resumed(11_000)
         assertFalse(resumed.turnScreenOff)
-        assertEquals(5_000L, resumed.nextDelayMs)
-        assertEquals(11_000L, idle.deadline())
+        assertEquals(10_000L, resumed.nextDelayMs)
+        assertEquals(21_000L, idle.deadline())
     }
 
     @Test
@@ -281,7 +281,7 @@ class LockIdleTest {
 
         val sleeping = LockIdle()
         sleeping.coverShown(0)
-        sleeping.alarm(5_000)
+        sleeping.alarm(10_000)
         val destroyed = sleeping.destroy()
         assertTrue(destroyed.restorePluggedStayOn)
         assertFalse(sleeping.sleepPending)
@@ -296,7 +296,7 @@ class LockIdleTest {
     fun failedSleepDoesNotLoopOrPretendTheScreenIsOff() {
         val idle = LockIdle()
         idle.coverShown(0)
-        idle.alarm(5_000)
+        idle.alarm(10_000)
         val failed = idle.sleepResult(ok = false)
         assertTrue(failed.restorePluggedStayOn)
         assertFalse(failed.turnScreenOff)
@@ -309,8 +309,8 @@ class LockIdleTest {
 
         idle.coverHidden()
         idle.coverShown(60_000)
-        assertFalse(idle.alarm(64_999).turnScreenOff)
-        assertTrue(idle.alarm(65_000).turnScreenOff)
+        assertFalse(idle.alarm(69_999).turnScreenOff)
+        assertTrue(idle.alarm(70_000).turnScreenOff)
     }
 
     @Test
@@ -337,15 +337,15 @@ class LockIdleTest {
     fun recreatedInstanceStartsUnregistered() {
         val first = LockIdle()
         first.coverShown(0)
-        first.alarm(5_000)
+        first.alarm(10_000)
         first.sleepResult(ok = true)
         val second = LockIdle()
         assertFalse(second.coverVisible)
         assertFalse(second.asleep)
         assertFalse(second.sleepPending)
         val shown = second.coverShown(100_000)
-        assertEquals(5_000L, shown.nextDelayMs)
-        assertEquals(105_000L, second.deadline())
+        assertEquals(10_000L, shown.nextDelayMs)
+        assertEquals(110_000L, second.deadline())
         assertFalse(shown.turnScreenOff)
         first.destroy()
         assertFalse(first.alarm(200_000).turnScreenOff)
@@ -365,10 +365,69 @@ class LockIdleTest {
         assertFalse(LockIdle.isScreenOn(null))
     }
 
+    @Test
+    fun pageScreenOffKeepsStayOnSuspendedUntilWakeEvenWhenPolicyRefreshes() {
+        val idle = LockIdle()
+        idle.pageScreenOff()
+        assertTrue(idle.pageSleeping)
+        assertTrue(idle.stayOnSuspended)
+        assertFalse(idle.windowShouldStayOn(wanted = true))
+
+        // Unlocked policy updates take the (absent) cover down; that must not undo the page sleep.
+        val hidden = idle.coverHidden()
+        assertFalse(hidden.restorePluggedStayOn)
+        assertTrue(idle.stayOnSuspended)
+        assertFalse(idle.windowShouldStayOn(wanted = true))
+
+        val on = idle.screenOn(30_000)
+        assertTrue(on.restorePluggedStayOn)
+        assertFalse(on.turnScreenOff)
+        assertNull(on.nextDelayMs)
+        assertFalse(idle.pageSleeping)
+        assertFalse(idle.stayOnSuspended)
+        assertTrue(idle.windowShouldStayOn(wanted = true))
+        assertFalse(idle.windowShouldStayOn(wanted = false))
+    }
+
+    @Test
+    fun parentLockAppliedAfterPageScreenOffRestoresOnWakeOrUnlock() {
+        val asleep = LockIdle()
+        asleep.pageScreenOff()
+        asleep.noteScreen(interactive = false)
+        asleep.coverShown(0)
+        assertFalse(asleep.windowShouldStayOn(wanted = true))
+        val wake = asleep.screenOn(20_000)
+        assertTrue(wake.restorePluggedStayOn)
+        assertEquals(10_000L, wake.nextDelayMs)
+        assertFalse(asleep.pageSleeping)
+
+        val unlocked = LockIdle()
+        unlocked.pageScreenOff()
+        unlocked.noteScreen(interactive = false)
+        unlocked.coverShown(0)
+        assertTrue(unlocked.coverHidden().restorePluggedStayOn)
+
+        val torn = LockIdle()
+        torn.pageScreenOff()
+        assertTrue(torn.destroyed().restorePluggedStayOn)
+        assertFalse(torn.stayOnSuspended)
+    }
+
+    @Test
+    fun failedPageScreenOffRestoresStayOnAndTheWindowFlag() {
+        val idle = LockIdle()
+        idle.pageScreenOff()
+        val failed = idle.pageSleepFailed()
+        assertTrue(failed.restorePluggedStayOn)
+        assertFalse(idle.pageSleeping)
+        assertFalse(idle.stayOnSuspended)
+        assertTrue(idle.windowShouldStayOn(wanted = true))
+    }
+
     private fun sleeping(): LockIdle {
         val idle = LockIdle()
         idle.coverShown(0)
-        assertTrue(idle.alarm(5_000).turnScreenOff)
+        assertTrue(idle.alarm(10_000).turnScreenOff)
         assertFalse(idle.sleepResult(ok = true).restorePluggedStayOn)
         return idle
     }

@@ -147,8 +147,16 @@
       need: function (need) { return call('policyNeed', { need: need }); }
     },
     // The active child's screen time on this tablet: {allowed, why, left, until, next, ends, warn}. The tablet enforces it;
+    // Screen time: deviceTime() = active child, deviceTime(studentId) = any child; deviceTimeExtra(studentId) = 30 more minutes.
     // kiosk.on('deviceTime', fn) fires on changes and kiosk.on('deviceTimeWarning', fn) a few minutes before it runs out.
-    deviceTime: method('deviceTime'),
+    deviceTime: function (sid) {
+      return call('deviceTime', sid == null ? {} : typeof sid === 'object' ? sid : { studentId: String(sid) });
+    },
+    deviceTimeExtra: function (sid) {
+      return call('deviceTimeExtra', sid == null ? {} : typeof sid === 'object' ? sid : { studentId: String(sid) });
+    },
+    // Turns the screen off (device owner lockNow); resolves true when it did, false when this device cannot.
+    screenOff: method('screenOff'),
     // Web filter (Private DNS from policy.dns): {mode, host, why, rev, ok, err, since, at, paused, text}. kiosk.on('dns', fn) on changes.
     // While paused (mode 'fallback'), parent mode should show `text` ("Web filter paused — no connection to the filter").
     dns: method('dnsStatus'),

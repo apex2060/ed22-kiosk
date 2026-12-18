@@ -88,8 +88,8 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private var lastNetwork: String? = null
     private val policyListener: (JSONObject) -> Unit = { policy -> emit("policy", policy) }
     private val appsListener: (Set<String>) -> Unit = { allowed -> emit("apps", JSONObject().put("allowed", JSONArray(allowed.sorted()))) }
-    /** kiosk.on('deviceTime', s): the active child's screen time changed (pages may show it; the tablet enforces it). */
-    private val timeListener: (DeviceTime.State) -> Unit = { s -> emit("deviceTime", s.toJson()) }
+    /** kiosk.on('deviceTime', s): the active child's screen time changed (same shape as Linux laptop agent, with studentId). */
+    private val timeListener: (DeviceTime.State) -> Unit = { s -> emit("deviceTime", s.toJson().put("studentId", Prefs.activeStudentId(activity) ?: "")) }
     /** kiosk.on('dns', s): the web filter's status changed (s.paused / s.text for parent mode). */
     private val dnsListener: (JSONObject) -> Unit = { s -> emit("dns", s) }
     private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
@@ -322,7 +322,16 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
                 call.ok(HolVisit.setVisit(activity, ends, warn))
             }
             "holReport" -> call.ok(HolVisit.report(activity, args))
-            "deviceTime" -> call.ok(DeviceSync.timeState(activity).toJson())
+            "deviceTime" -> {
+                val sid = if (args.has("studentId")) args.optString("studentId").takeIf { it.isNotEmpty() && !args.isNull("studentId") } else Prefs.activeStudentId(activity)
+                call.ok(DeviceSync.timeStateJson(activity, sid))
+            }
+            "deviceTimeExtra" -> {
+                val sid = if (args.has("studentId")) args.optString("studentId").takeIf { it.isNotEmpty() && !args.isNull("studentId") } else Prefs.activeStudentId(activity)
+                DeviceSync.grantLocalExtra(activity, studentId = sid)
+                call.ok(DeviceSync.timeStateJson(activity, sid))
+            }
+            "screenOff" -> call.ok(activity.screenOffFromPage())
             "dnsStatus" -> call.ok(DnsFilter.statusJson(activity))
             "appsLaunch" -> {
                 DeviceSync.launch(activity, args.optString("package"))
@@ -371,6 +380,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_ON) activity.pageSleepScreenOn()
             emit("screen", JSONObject().put("on", intent.action == Intent.ACTION_SCREEN_ON))
         }
     }

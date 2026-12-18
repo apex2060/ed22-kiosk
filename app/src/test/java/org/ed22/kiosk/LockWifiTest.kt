@@ -159,19 +159,19 @@ class LockWifiTest {
     }
 
     @Test
-    fun reconnectPausesTheFiveSecondSleepUntilItFinishes() {
+    fun reconnectPausesTheTenSecondSleepUntilItFinishes() {
         val idle = LockIdle()
         idle.coverShown(0)
         idle.touch(1_000)
-        assertEquals(6_000L, deadlineWhileWifiInfoShown(idle.deadline()))
+        assertEquals(11_000L, deadlineWhileWifiInfoShown(idle.deadline()))
         idle.dialogOpened()
         assertNull(idle.deadline())
         assertFalse(idle.alarm(30_000).turnScreenOff)
         val done = idle.dialogClosed(10_000)
-        assertEquals(5_000L, done.nextDelayMs)
-        assertEquals(15_000L, idle.deadline())
-        assertFalse(idle.alarm(14_999).turnScreenOff)
-        assertTrue(idle.alarm(15_000).turnScreenOff)
+        assertEquals(10_000L, done.nextDelayMs)
+        assertEquals(20_000L, idle.deadline())
+        assertFalse(idle.alarm(19_999).turnScreenOff)
+        assertTrue(idle.alarm(20_000).turnScreenOff)
     }
 
     @Test
@@ -201,14 +201,14 @@ class LockWifiTest {
     }
 
     @Test
-    fun readOnlyWifiInfoDoesNotPauseTheFiveSecondSleep() {
+    fun readOnlyWifiInfoDoesNotPauseTheTenSecondSleep() {
         val idle = LockIdle()
         idle.coverShown(0)
         idle.touch(1_000)
-        assertEquals(6_000L, idle.deadline())
-        assertEquals(6_000L, deadlineWhileWifiInfoShown(idle.deadline()))
-        assertFalse(idle.alarm(5_999).turnScreenOff)
-        assertTrue(idle.alarm(6_000).turnScreenOff)
+        assertEquals(11_000L, idle.deadline())
+        assertEquals(11_000L, deadlineWhileWifiInfoShown(idle.deadline()))
+        assertFalse(idle.alarm(10_999).turnScreenOff)
+        assertTrue(idle.alarm(11_000).turnScreenOff)
     }
 
     @Test
@@ -220,10 +220,10 @@ class LockWifiTest {
         assertNull(idle.deadline())
         assertFalse(idle.alarm(6_000).turnScreenOff)
         val cancelled = idle.dialogClosed(4_000)
-        assertEquals(5_000L, cancelled.nextDelayMs)
-        assertEquals(9_000L, idle.deadline())
-        assertFalse(idle.alarm(8_999).turnScreenOff)
-        assertTrue(idle.alarm(9_000).turnScreenOff)
+        assertEquals(10_000L, cancelled.nextDelayMs)
+        assertEquals(14_000L, idle.deadline())
+        assertFalse(idle.alarm(13_999).turnScreenOff)
+        assertTrue(idle.alarm(14_000).turnScreenOff)
     }
 
     @Test

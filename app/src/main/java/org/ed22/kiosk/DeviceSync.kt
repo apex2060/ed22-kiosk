@@ -468,16 +468,17 @@ object DeviceSync {
     fun localExtra(ctx: Context, sid: String?, now: Long = System.currentTimeMillis()): Long? {
         if (sid.isNullOrEmpty()) return null
         val o = stored(ctx, KEY_LOCAL_EXTRA) ?: return null
+        val perChild = o.optLong(sid, 0L)
+        if (perChild > now) return perChild
         val until = o.optLong("until", 0L)
         return if (o.optString("sid") == sid && until > now) until else null
     }
 
     /**
-     * The active child's screen time now (parent mode: never limited), with this tablet's own clock and zone. Used = this tablet +
+     * Any child's screen time now (null/empty = parent mode, never limited), with this tablet's own clock and zone. Used = this tablet +
      * the child's other devices today: the shared record (SharedTime), or /me's older `elsewhere` total when that is more.
      */
-    fun timeState(ctx: Context, now: Long = System.currentTimeMillis()): DeviceTime.State {
-        val sid = Prefs.activeStudentId(ctx)
+    fun timeState(ctx: Context, sid: String?, now: Long = System.currentTimeMillis()): DeviceTime.State {
         val dt = policy(ctx).optJSONObject("deviceTime")
         val zone = ZoneId.systemDefault()
         val dayStart = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
@@ -486,18 +487,34 @@ object DeviceSync {
         return DeviceTime.forStudent(dt, now, zone, sid, ScreenTime.minutesToday(ctx, sid, now) + more, localExtra(ctx, sid, now))
     }
 
-    /** The lock cover (policy.locked) or the rest cover (screen time is up) is up. */
-    fun coverUp(ctx: Context): Boolean = policy(ctx).optBoolean("locked", false) || !timeState(ctx).allowed
+    /** The active child's screen time now (parent mode: never limited), with this tablet's own clock and zone. */
+    fun timeState(ctx: Context, now: Long = System.currentTimeMillis()): DeviceTime.State =
+        timeState(ctx, Prefs.activeStudentId(ctx), now)
 
-    /** Parent menu (after the PIN): 30 more minutes for the active child on this tablet, from the end of any extra time running. */
-    fun grantLocalExtra(ctx: Context, forMs: Long = DeviceTime.EXTRA_MS): Long? {
-        val sid = Prefs.activeStudentId(ctx) ?: return null
+    /** Screen time JSON for the page bridge (same shape as the Linux laptop agent, including studentId). */
+    fun timeStateJson(ctx: Context, sid: String? = Prefs.activeStudentId(ctx), now: Long = System.currentTimeMillis()): JSONObject =
+        timeState(ctx, sid, now).toJson().put("studentId", sid ?: "")
+
+    /** Parent lock (policy.locked): shows the native lock cover. Screen time uses /mobile's lock picker instead. */
+    fun locked(ctx: Context): Boolean = policy(ctx).optBoolean("locked", false)
+
+    /** Locked or the active child's screen time is up: Reclaim pulls out of external apps and ScreenTime stops counting. */
+    fun coverUp(ctx: Context): Boolean = locked(ctx) || !timeState(ctx).allowed
+
+    /** Parent PIN: 30 more minutes for [studentId] (default active child) on this tablet, from the end of any extra time running. */
+    fun grantLocalExtra(ctx: Context, forMs: Long = DeviceTime.EXTRA_MS, studentId: String? = Prefs.activeStudentId(ctx)): Long? {
+        val sid = studentId?.takeIf { it.isNotEmpty() } ?: return null
         val now = System.currentTimeMillis()
-        val s = timeState(ctx, now)
+        val s = timeState(ctx, sid, now)
         val from = if (s.why == "extra") maxOf(now, s.until ?: now) else now
         val until = from + forMs
-        prefs(ctx).edit().putString(KEY_LOCAL_EXTRA, JSONObject().put("sid", sid).put("until", until).toString()).commit()
-        KioskLog.add(ctx, "deviceTime", "Service PIN: 30 more minutes for $sid until ${Date(until)}")
+        val map = JSONObject()
+        stored(ctx, KEY_LOCAL_EXTRA)?.let { prev ->
+            prev.keys().forEach { k -> if (k != "sid" && k != "until" && prev.optLong(k, 0L) > now) map.put(k, prev.optLong(k)) }
+        }
+        map.put(sid, until)
+        prefs(ctx).edit().putString(KEY_LOCAL_EXTRA, map.toString()).commit()
+        KioskLog.add(ctx, "deviceTime", "Parent PIN: 30 more minutes for $sid until ${Date(until)}")
         enforce(ctx)
         reportSoon()
         return until

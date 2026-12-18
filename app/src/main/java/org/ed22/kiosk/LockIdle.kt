@@ -32,6 +32,10 @@ class LockIdle(
     var sleepSupported: Boolean = true
         private set
 
+    /** The page turned the screen off (kiosk.screenOff) while the cover was not up. */
+    var pageSleeping: Boolean = false
+        private set
+
     private var deadline: Long? = null
 
     /** What the activity should do after a transition. Delays are relative to the `now` just passed in. */
@@ -50,6 +54,7 @@ class LockIdle(
      * turns straight back on. Unlocked, the page's own preference stands.
      */
     fun windowShouldStayOn(wanted: Boolean): Boolean = when {
+        pageSleeping -> false
         !coverVisible -> wanted
         sleepPending || asleep -> false
         else -> true
@@ -71,12 +76,42 @@ class LockIdle(
     }
 
     fun coverHidden(): Effect {
-        val restore = stayOnSuspended
+        // Only the cover's sleep ends here; a page sleep with no cover keeps its stay-on until wake or teardown.
+        val keep = pageSleeping && !coverVisible
+        val restore = stayOnSuspended && !keep
         coverVisible = false
         asleep = false
         sleepPending = false
         held = false
         deadline = null
+        if (!keep) stayOnSuspended = false
+        return Effect(restorePluggedStayOn = restore)
+    }
+
+    /** Activity teardown: put stay-on back even if a page sleep left it suspended. */
+    fun destroyed(): Effect {
+        val page = pageSleeping && stayOnSuspended
+        pageSleeping = false
+        val hidden = coverHidden()
+        stayOnSuspended = false
+        return hidden.copy(restorePluggedStayOn = hidden.restorePluggedStayOn || page)
+    }
+
+    /** kiosk.screenOff is about to turn the screen off, the same way the cover idle does before lockNow. */
+    fun pageScreenOff(): Effect {
+        pageSleeping = !coverVisible
+        screenOn = false
+        asleep = true
+        stayOnSuspended = true
+        return Effect()
+    }
+
+    /** lockNow failed: the screen is still on, so undo [pageScreenOff]. */
+    fun pageSleepFailed(): Effect {
+        pageSleeping = false
+        screenOn = true
+        asleep = false
+        val restore = stayOnSuspended
         stayOnSuspended = false
         return Effect(restorePluggedStayOn = restore)
     }
@@ -102,10 +137,11 @@ class LockIdle(
     }
 
     fun screenOn(now: Long): Effect {
-        val waking = !screenOn || asleep
+        val waking = !screenOn || asleep || pageSleeping
         screenOn = true
         if (!waking) return Effect(nextDelayMs = remaining(now))
         asleep = false
+        pageSleeping = false
         val restore = stayOnSuspended
         stayOnSuspended = false
         if (!coverVisible || parentDialogs > 0 || held) {
@@ -198,7 +234,7 @@ class LockIdle(
     }
 
     companion object {
-        const val IDLE_MS = 5_000L
+        const val IDLE_MS = 10_000L
 
         const val ACTION_SCREEN_OFF = "android.intent.action.SCREEN_OFF"
         const val ACTION_SCREEN_ON = "android.intent.action.SCREEN_ON"
