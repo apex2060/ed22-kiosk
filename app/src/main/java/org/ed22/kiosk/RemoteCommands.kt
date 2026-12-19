@@ -38,10 +38,12 @@ object RemoteCommands {
         AppInstallPlan.FEATURE,
         // kiosk.getQuickSettings + gated setters for /mobile's panel; the device doc's top-level quickSettings (QuickSettingsPlan).
         QuickSettingsPlan.FEATURE,
+        // Remote setBrightness / setVolume / openUrl (same contract as the Linux agent and /me).
+        RemoteControl.BRIGHTNESS, RemoteControl.VOLUME, RemoteControl.OPEN_URL,
     )
 
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */
-    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "holLogout", "playWindow", "playWindowClose", AppInstallPlan.TYPE)
+    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "holLogout", "playWindow", "playWindowClose", AppInstallPlan.TYPE, "openUrl")
 
     /** Timed commands that also run while the device is locked (a lost device must ring; the parent may want to see the lock screen;
      *  an install runs in the background and opens nothing). */
@@ -69,6 +71,10 @@ object RemoteCommands {
         // openTool: the page opens the tool (it dedupes by id); natively it only brings the kiosk to the front.
         // playWindow / playWindowClose: no package; dropped when locked or stale, same as openApp.
         if (type == "openTool" || type == "playWindow" || type == "playWindowClose") return Decision(true, true, "")
+        if (type == "openUrl") {
+            if (RemoteControl.openUrl(cmd) == null) return Decision(false, true, RemoteControl.WHY_URL)
+            return Decision(true, true, "")
+        }
         val pkg = cmd.optString("package")
         if (pkg.isBlank()) return Decision(false, true, "no package")
         if (!isAllowed(pkg)) return Decision(false, true, "$pkg is not allowed right now")

@@ -244,6 +244,7 @@ class MainActivity : AppCompatActivity() {
             when {
                 customView != null -> hideCustomView()
                 popup != null -> popup?.let { if (it.canGoBack()) it.goBack() else closePopup() }
+                DeviceSync.locked(this@MainActivity) -> keepLockedOnMobile()
                 webView.canGoBack() -> webView.goBack()
             }
         }
@@ -322,6 +323,7 @@ class MainActivity : AppCompatActivity() {
         bridge.onResume()
         refreshAppsButton()
         pageSleepScreenOn()
+        updateLockOverlay()
         if (lockOverlay != null) {
             val now = SystemClock.uptimeMillis()
             if (isScreenInteractive() && (!lockIdle.screenOn || lockIdle.asleep)) {
@@ -603,15 +605,36 @@ class MainActivity : AppCompatActivity() {
             handler.post { if (!isDestroyed) updateLockOverlay() }
             return
         }
-        // Native lock cover is for parent lock (policy.locked) only; screen time uses /mobile's lock picker.
-        if (isDestroyed || !DeviceSync.locked(this)) {
-            if (lockOverlay != null) ScreenTime.tick(this, covered = false)
-            removeLockOverlay()
+        // Remote policy.locked: /mobile draws the lock screen. Native cover stays down; enforcement is unchanged.
+        if (lockOverlay != null) removeLockOverlay()
+        ScreenTime.tick(this)
+        if (isDestroyed) return
+        if (RemoteLock.showNativeCover(DeviceSync.locked(this))) {
+            removeTimeBanner()
+            showLockOverlay()
             return
         }
-        if (lockOverlay == null) ScreenTime.tick(this, covered = true)
-        removeTimeBanner()
-        showLockOverlay()
+        if (DeviceSync.locked(this)) keepLockedOnMobile()
+    }
+
+    /**
+     * While remotely locked, keep the WebView on /mobile (or the offline fallback) so /mobile can
+     * show the Locked parent-PIN screen. Policy itself arrives through DeviceSync's cache,
+     * kiosk.policy.get() / getAuth(), and kiosk.on('policy') once that page is loaded.
+     */
+    private fun keepLockedOnMobile() {
+        if (!::webView.isInitialized || isDestroyed) return
+        if (customView != null) hideCustomView()
+        if (popup != null) closePopup()
+        if (RemoteLock.needsMobile(DeviceSync.locked(this), webView.url)) goHome()
+    }
+
+    /** Remote `openUrl`: load [url] in the kiosk WebView (already validated and headless). */
+    fun openRemoteUrl(url: String) {
+        if (customView != null) hideCustomView()
+        closePopup()
+        if (!::webView.isInitialized) return
+        webView.loadUrl(url)
     }
 
     private fun showLockOverlay() {
@@ -1270,6 +1293,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (!request.method.equals("GET", ignoreCase = true)) return false
         val raw = uri.toString()
+        if (view === webView && RemoteLock.blocksNavigation(DeviceSync.locked(this), raw)) {
+            goHome()
+            return true
+        }
         val next = HeadlessUrl.withHeadless(raw)
         if (next == raw) return false
         view.loadUrl(next)
@@ -1284,6 +1311,10 @@ class MainActivity : AppCompatActivity() {
             // JS location changes can skip shouldOverrideUrlLoading; bounce off a foreign host.
             if (!url.startsWith(OFFLINE_URL) && !AllowedNav.allowsTopLevel(url, inAuthPopup = view === popup)) {
                 bounceDisallowed(view)
+                return
+            }
+            if (view === webView && RemoteLock.blocksNavigation(DeviceSync.locked(this@MainActivity), url)) {
+                handler.post { if (!isDestroyed) keepLockedOnMobile() }
                 return
             }
             bridge.onNavigation(view, url)
