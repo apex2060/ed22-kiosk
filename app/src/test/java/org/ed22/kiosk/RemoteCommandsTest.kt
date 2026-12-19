@@ -92,6 +92,9 @@ class RemoteCommandsTest {
     fun featuresIncludeOpenApp() {
         assertTrue("openApp" in RemoteCommands.FEATURES)
         assertTrue("playWindow" in RemoteCommands.FEATURES)
+        assertTrue("brightness" in RemoteCommands.FEATURES)
+        assertTrue("volume" in RemoteCommands.FEATURES)
+        assertTrue("openUrl" in RemoteCommands.FEATURES)
         assertTrue(RemoteCommands.FEATURES.containsAll(listOf("rules", "ruleLimits", "strict", "localPolicy", "elsewhere", "appsUsageByChild", "appsEvent")))
     }
 

@@ -570,7 +570,11 @@ status: {
   deviceOwner: true,
   policyNote: '',           // e.g. 'Allowed apps not enforced: app is not device owner'
   timeZone: 'America/Phoenix',          // the tablet's IANA time zone (rules use its local time)
-  features: ['rules', 'ruleLimits', 'strict', 'localPolicy', 'elsewhere', 'appsUsageByChild', 'appsEvent', 'openApp'],
+  features: ['rules', 'ruleLimits', 'strict', 'localPolicy', 'elsewhere', 'appsUsageByChild', 'appsEvent', 'openApp',
+             'brightness', 'volume', 'openUrl'],
+  brightness: 0.55,         // 0-1, kiosk window / system
+  volume: 0.4,              // 0-1, media stream
+  muted: false,
   policyRev: 1793768520000,             // rev of the policy in force (0 = none)
   policySource: 'doc',                  // 'doc' | 'local' (pushed with kiosk.policy.set)
   installedApps: [{package, label}]   // launchable apps, excluding Little Explorer
@@ -623,6 +627,9 @@ policy: {
         // or {id: '<epoch ms>', type: 'openTool', studentId, toolId, title}   (opened by /mobile)
         // or {id: '<epoch ms>', type: 'playWindow', minutes?: 15}             // 0 = close; or type: 'playWindowClose'
         // or {id: '<epoch ms>', type: 'installApp', url, sha256?, package?, versionCode?, certSha256?}  // also runs while locked
+        // or {id, type: 'setBrightness', level}          // level 0.05-1
+        // or {id, type: 'setVolume', level?, muted?}     // either or both
+        // or {id: '<epoch ms>', type: 'openUrl', url}    // http(s); same freshness / locked rules as openApp
 }
 ```
 
@@ -632,17 +639,15 @@ policy: {
   allowed while the kiosk isn't in front, the kiosk is brought back to the front. Apps are never hidden
   or uninstalled. Without device owner, nothing is enforced and `status.policyNote` says so.
 - **`activeStudentId`** (top level of the doc, written by /mobile): see [the active child](#allowed-apps-rules).
-- **`locked: true`**: covers the page with the native lock screen (local time, date, battery,
-  then "This device is locked"). After 10 seconds with no touches the screen turns off for real
-  (device-owner `lockNow`, not a black overlay), including while charging. The power button wakes
-  back to that same lock screen. Tap-to-wake is only whatever the tablet already does; the app
-  cannot turn it on. Corner taps and the PIN still work, including after wake, and the
-  screen is not put to sleep while a parent dialog is open. The Wi-Fi row opens a status box. When
-  Wi-Fi is not on a network, that box also has Reconnect, which retries saved networks only (no
-  network list or password) and pauses the 5 second timer while that attempt runs. Parent Menu
-  asks for the parent's ed22.org PIN and opens [the Parent Menu](#the-parent-menu) only when it matches.
-  Unlocked, the screen stays as before
-  (including staying on while plugged in).
+- **`locked: true`**: the native `#1F2A44` lock cover is not drawn. The WebView is kept on
+  `/mobile` (and sent there if it had navigated away) so `/mobile` can show its pure-black
+  Locked parent-PIN screen, the same as Linux. Native lock enforcement stays: allowed apps are
+  taken away, the kiosk is brought back if another app is in front, and timed open commands
+  (`openApp`, `openTool`, `openUrl`, …) are dropped. Policy reaches `/mobile` from the cached
+  device doc (`locked` always comes from the doc), `kiosk.policy.get()` / `kiosk.getAuth().policy`
+  after load, and `kiosk.on('policy')` on change. `/mobile` can turn the screen off after idle
+  with `kiosk.screenOff`. Corner taps still open the Parent Menu PIN. Unlocked, the screen stays
+  as before (including staying on while plugged in).
 - **`command`**: runs once per `id` (the last handled id is remembered on the device, including
   across sign-outs). `reboot` needs device owner. Note: a command that is already in the doc when
   a device first signs in runs once. The policy in the same snapshot is applied first, then the command.
@@ -659,6 +664,10 @@ policy: {
   `{id, ok, why, at}`. See [Setting up Google Play](#setting-up-google-play).
   **`installApp`** (`status.features` has `'installApp'`) installs an app from an https APK like `kiosk.install()`. Progress in `status.appInstall`, the result in `status.remote`. See
   [Installing other apps](#installing-other-apps).
+  **`setBrightness`** (`status.features` has `'brightness'`) sets the kiosk window brightness from `level` (clamped to 0.05–1).
+  **`setVolume`** (`status.features` has `'volume'`) sets media `level` (0–1) and/or `muted`. Both run while locked.
+  **`openUrl`** (`status.features` has `'openUrl'`) loads an `http://` or `https://` URL in the kiosk WebView (headless, same host rules as other top-level pages). Same 2-minute and `locked` checks as `openApp`.
+  Each of these writes `status.remote` `{id, ok, why, at}` and, for brightness/volume, refreshed `status.brightness` / `status.volume` / `status.muted`.
 - In the page, `kiosk.on('policy', fn)` gets the new policy on each change (`until` as epoch ms),
   and `kiosk.getAuth()` includes the cached one.
 

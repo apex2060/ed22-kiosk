@@ -23,7 +23,7 @@ object LockScreen {
     const val WARNING_SHOW_MS = 15_000L
     const val CLOCK_TEXT_SP = 64f
 
-    /** Navy fill used by the original lock cover. */
+    /** Navy fill used by the original lock cover. Remote policy.locked no longer draws this cover; /mobile does. */
     val backgroundColor: Int = 0xFF1F2A44.toInt()
 
     const val ACTION_TIME_TICK = "android.intent.action.TIME_TICK"

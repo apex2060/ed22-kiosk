@@ -339,12 +339,66 @@ object DeviceSync {
             "holLogout" -> HolVisit.end(app, "house")
             // The page switches the child (js.remote); woken above if the screen sleeps. The new child's screen time then applies.
             "switchChild" -> Unit
+            "setBrightness" -> onMain { applyBrightness(cmd) }
+            "setVolume" -> onMain { applyVolume(cmd) }
+            "openUrl" -> onMain { openRemoteUrl(cmd) }
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
         }
     }
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else handler.post(block)
+    }
+
+    /** Remote brightness: clamp, apply the kiosk window level, ack, and report status.brightness. Runs while locked. */
+    private fun applyBrightness(cmd: JSONObject) {
+        val level = RemoteControl.brightnessLevel(cmd)
+        if (level == null) {
+            reportRemote(cmd, false, RemoteControl.WHY_LEVEL)
+            return
+        }
+        val applied = DeviceControls.setBrightness(level)
+        if (applied == null) {
+            reportRemote(cmd, false, RemoteControl.WHY_KIOSK)
+            return
+        }
+        reportRemote(cmd, true, "")
+        reportStatus(app)
+    }
+
+    /** Remote media volume / mute. Either or both of level and muted. Runs while locked. */
+    private fun applyVolume(cmd: JSONObject) {
+        val change = RemoteControl.volumeChange(cmd)
+        if (change == null) {
+            reportRemote(cmd, false, RemoteControl.WHY_VOLUME)
+            return
+        }
+        DeviceControls.setVolume(app, change)
+        reportRemote(cmd, true, "")
+        reportStatus(app)
+    }
+
+    /** Remote openUrl: http(s) only, same freshness / locked rules as openApp, then the kiosk WebView. */
+    private fun openRemoteUrl(cmd: JSONObject) {
+        val raw = RemoteControl.openUrl(cmd)
+        if (raw == null) {
+            reportRemote(cmd, false, RemoteControl.WHY_URL)
+            return
+        }
+        if (!AllowedNav.allowsTopLevel(raw)) {
+            reportRemote(cmd, false, RemoteControl.WHY_NAV)
+            return
+        }
+        val url = HeadlessUrl.withHeadless(raw)
+        if (!MainActivity.inForeground && !Prefs.isMaintenance(app)) returnToKiosk(app, "parent's open URL")
+        val activity = MainActivity.current
+        if (activity == null) {
+            openKiosk(app)
+            reportRemote(cmd, false, RemoteControl.WHY_KIOSK)
+            return
+        }
+        activity.openRemoteUrl(url)
+        reportRemote(cmd, true, "")
     }
 
     /** Ring my device: reports status.remote {id, ok, why, at} (the shape /mobile's js.remote.report writes) and logs it. */
@@ -495,7 +549,7 @@ object DeviceSync {
     fun timeStateJson(ctx: Context, sid: String? = Prefs.activeStudentId(ctx), now: Long = System.currentTimeMillis()): JSONObject =
         timeState(ctx, sid, now).toJson().put("studentId", sid ?: "")
 
-    /** Parent lock (policy.locked): shows the native lock cover. Screen time uses /mobile's lock picker instead. */
+    /** Parent lock (policy.locked): /mobile shows the lock screen. Native enforcement (apps, reclaim, timed commands) stays. */
     fun locked(ctx: Context): Boolean = policy(ctx).optBoolean("locked", false)
 
     /** Locked or the active child's screen time is up: Reclaim pulls out of external apps and ScreenTime stops counting. */
@@ -853,7 +907,7 @@ object DeviceSync {
                 "deadline" to (s.deadline ?: 0L),
                 "remainingMs" to (s.remainingMs ?: 0L),
             ) },
-        ) + (AppInstall.state(ctx)?.let { mapOf("appInstall" to it.toMap()) } ?: emptyMap())
+        ) + DeviceControls.status(ctx) + (AppInstall.state(ctx)?.let { mapOf("appInstall" to it.toMap()) } ?: emptyMap())
     }
 
     private fun appsHash(apps: List<LauncherApp>): String {
