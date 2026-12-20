@@ -66,6 +66,38 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             "system" to AudioManager.STREAM_SYSTEM,
             "call" to AudioManager.STREAM_VOICE_CALL,
         )
+
+        /** The location lookup behind kiosk.getLocation and the remote getLocation command (DeviceSync): [done] gets the location JSON, or null and why. */
+        @SuppressLint("MissingPermission")
+        fun lookupLocation(ctx: Context, highAccuracy: Boolean, done: (JSONObject?, String) -> Unit) {
+                val lm = ctx.getSystemService(LocationManager::class.java)
+                val gps = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                val net = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+                val provider = when {
+                    gps && (highAccuracy || !net) -> LocationManager.GPS_PROVIDER
+                    net -> LocationManager.NETWORK_PROVIDER
+                    else -> {
+                        done(null, "Location is turned off on this device")
+                        return
+                    }
+                }
+                LocationManagerCompat.getCurrentLocation(
+                    lm, provider, null as android.os.CancellationSignal?, ContextCompat.getMainExecutor(ctx)
+                ) { location ->
+                    val loc = location ?: lm.getLastKnownLocation(provider)
+                    if (loc == null) done(null, "Location unavailable") else done(locationJson(loc), "")
+                }
+        }
+
+        private fun locationJson(loc: Location) = JSONObject()
+            .put("latitude", loc.latitude)
+            .put("longitude", loc.longitude)
+            .put("accuracyM", loc.accuracy.toDouble())
+            .put("altitudeM", if (loc.hasAltitude()) loc.altitude else JSONObject.NULL)
+            .put("speedMps", if (loc.hasSpeed()) loc.speed.toDouble() else JSONObject.NULL)
+            .put("bearing", if (loc.hasBearing()) loc.bearing.toDouble() else JSONObject.NULL)
+            .put("provider", loc.provider ?: JSONObject.NULL)
+            .put("timestamp", loc.time)
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -433,42 +465,17 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         activity.requestAndroidPermissions(wanted.toTypedArray()) { call.ok(permissionStatus()) }
     }
 
-    @SuppressLint("MissingPermission")
     private fun getLocation(args: JSONObject, call: Call) {
         activity.requestAndroidPermissions(MainActivity.LOCATION_PERMISSIONS) { granted ->
             if (granted.values.none { it }) {
                 call.fail("Location permission denied")
                 return@requestAndroidPermissions
             }
-            val lm = activity.getSystemService(LocationManager::class.java)
-            val gps = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            val net = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-            val provider = when {
-                gps && (args.optBoolean("highAccuracy") || !net) -> LocationManager.GPS_PROVIDER
-                net -> LocationManager.NETWORK_PROVIDER
-                else -> {
-                    call.fail("Location is turned off on this device")
-                    return@requestAndroidPermissions
-                }
-            }
-            LocationManagerCompat.getCurrentLocation(
-                lm, provider, null as android.os.CancellationSignal?, ContextCompat.getMainExecutor(activity)
-            ) { location ->
-                val loc = location ?: lm.getLastKnownLocation(provider)
-                if (loc == null) call.fail("Location unavailable") else call.ok(locationJson(loc))
+            lookupLocation(activity, args.optBoolean("highAccuracy")) { loc, why ->
+                if (loc == null) call.fail(why) else call.ok(loc)
             }
         }
     }
-
-    private fun locationJson(loc: Location) = JSONObject()
-        .put("latitude", loc.latitude)
-        .put("longitude", loc.longitude)
-        .put("accuracyM", loc.accuracy.toDouble())
-        .put("altitudeM", if (loc.hasAltitude()) loc.altitude else JSONObject.NULL)
-        .put("speedMps", if (loc.hasSpeed()) loc.speed.toDouble() else JSONObject.NULL)
-        .put("bearing", if (loc.hasBearing()) loc.bearing.toDouble() else JSONObject.NULL)
-        .put("provider", loc.provider ?: JSONObject.NULL)
-        .put("timestamp", loc.time)
 
     // --- sensors ---
 

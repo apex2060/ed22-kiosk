@@ -40,6 +40,8 @@ object RemoteCommands {
         QuickSettingsPlan.FEATURE,
         // Remote setBrightness / setVolume / openUrl (same contract as the Linux agent and /me).
         RemoteControl.BRIGHTNESS, RemoteControl.VOLUME, RemoteControl.OPEN_URL,
+        // policy.command update (/me "Check for update"): runs the self-updater check now (Updater), like the Linux agent.
+        "update",
     )
 
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */

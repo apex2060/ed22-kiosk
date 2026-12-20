@@ -95,7 +95,16 @@ class RemoteCommandsTest {
         assertTrue("brightness" in RemoteCommands.FEATURES)
         assertTrue("volume" in RemoteCommands.FEATURES)
         assertTrue("openUrl" in RemoteCommands.FEATURES)
+
         assertTrue(RemoteCommands.FEATURES.containsAll(listOf("rules", "ruleLimits", "strict", "localPolicy", "elsewhere", "appsUsageByChild", "appsEvent")))
+    }
+
+    @Test
+    fun updateIsListedAndRunsOnceEvenWhileLocked() {
+        assertTrue("update" in RemoteCommands.FEATURES)
+        val cmd = JSONObject().put("id", "1").put("type", "update")
+        assertTrue(RemoteCommands.decide(cmd, null, now, true) { true }.run)
+        assertFalse(RemoteCommands.decide(cmd, "1", now, false) { true }.run)
     }
 
     private fun play(id: Any, minutes: Int? = 15, type: String = "playWindow") = JSONObject().put("id", id).put("type", type).apply {

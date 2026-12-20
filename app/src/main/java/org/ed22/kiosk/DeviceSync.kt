@@ -342,7 +342,28 @@ object DeviceSync {
             "setBrightness" -> onMain { applyBrightness(cmd) }
             "setVolume" -> onMain { applyVolume(cmd) }
             "openUrl" -> onMain { openRemoteUrl(cmd) }
+            // Like goHome (run once per id, also while locked), but gets the current location and saves it as status.location.
+            "getLocation" -> onMain { saveLocation() }
+            // /me "Check for update": the self-updater's own check (as at app start), answered in status.remote with its status.
+            "update" -> Thread {
+                val r = runCatching { Updater.check(app) }
+                val why = r.exceptionOrNull()?.let { "Check failed: ${it.message ?: it.javaClass.simpleName}" }
+                    ?: app.getSharedPreferences("kiosk_update", Context.MODE_PRIVATE).getString("status", "") ?: ""
+                reportRemote(cmd, r.isSuccess, why)
+            }.start()
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
+        }
+    }
+
+    /** Remote getLocation (/me): kiosk.getLocation's lookup (KioskBridge.lookupLocation), saved as status.location. */
+    private fun saveLocation() {
+        MainActivity.LOCATION_PERMISSIONS.forEach { KioskPolicy.grantPermission(app, it) }
+        KioskBridge.lookupLocation(app, false) { loc, _ ->
+            val docId = deviceDocId(app) ?: return@lookupLocation
+            if (loc != null && auth.currentUser != null) {
+                doc(docId).update("status.location", loc.keys().asSequence().filterNot { loc.isNull(it) }.associateWith { loc.get(it) })
+                    .addOnFailureListener { e -> Log.w(TAG, "status.location update failed", e) }
+            }
         }
     }
 
