@@ -49,6 +49,16 @@ object KioskPolicy {
         "com.android.documentsui",
     )
 
+    /**
+     * Lock-task UI flags. Home + power menu always; on Android 11+ also refuse in-task starts of
+     * packages that are not allowlisted (Share sheet → Facebook was such a start on 0.1.239).
+     */
+    fun lockTaskFeatures(sdk: Int = Build.VERSION.SDK_INT): Int {
+        var flags = DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
+        if (sdk >= 30) flags = flags or DevicePolicyManager.LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
+        return flags
+    }
+
     fun admin(ctx: Context) = ComponentName(ctx, KioskAdminReceiver::class.java)
 
     private fun dpm(ctx: Context) = ctx.getSystemService(DevicePolicyManager::class.java)
@@ -68,11 +78,9 @@ object KioskPolicy {
             // Keep the power menu so the device can still be restarted or turned off, and show the
             // system Home button (it returns to the kiosk, which is the home app; in the kiosk it resets
             // to the start page). Back works in lock task mode without a feature flag.
+            // BLOCK_ACTIVITY_START_IN_TASK (API 30+): an allowed app may not open Facebook etc. inside its task.
             safely("lock task features") {
-                dpm.setLockTaskFeatures(
-                    admin,
-                    DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS or DevicePolicyManager.LOCK_TASK_FEATURE_HOME
-                )
+                dpm.setLockTaskFeatures(admin, lockTaskFeatures())
             }
         }
         safely("home activity") {
@@ -107,6 +115,8 @@ object KioskPolicy {
         // POST_NOTIFICATIONS for 22 Text only when it is installed and cert-verified (SDK 33+).
         // The status bar stays disabled; this grant matters when a parent pauses the kiosk.
         safely("messages notifications") { grantMessagesNotifications(ctx) }
+        // Hide / suspend apps the active child is not allowed to open (Share sheet escape, 0.1.239).
+        safely("hide disallowed apps") { AppHide.apply(ctx) }
     }
 
     /** Lock task allowlist: this app, [LOCK_TASK_EXTRAS] and the apps the device doc currently allows. */
@@ -115,7 +125,8 @@ object KioskPolicy {
         safely("lock task packages") {
             // Settings and Play services never get lock task, even if a parent allowed one (EscapeGuard.ALWAYS_BLOCKED).
             val packages = PlaySetupPlan.lockTaskPackages(
-                (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + EscapeGuard.lockTaskSafe(allowed) +
+                (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + AppHide.lockTaskHelpers(ctx) +
+                    EscapeGuard.lockTaskSafe(allowed) +
                     // Calls (PhonePlan): Telecom and the in-call UI, only while a phone app is allowed.
                     runCatching { PhoneCalls.lockTaskExtras(ctx, allowed) }.getOrDefault(emptyList())).distinct(),
                 PlaySetup.isOpen(ctx), // only a parent's PIN-gated "Set up Google Play" window adds Play and Google services
@@ -135,6 +146,7 @@ object KioskPolicy {
         Prefs.endPlaySetup(activity) // everything is cleared below; a Play setup window must not outlive the pause
         if (isLockTaskActive(activity)) safely("stop lock task") { activity.stopLockTask() }
         if (!isDeviceOwner(activity)) return
+        safely("show hidden apps") { AppHide.release(activity) }
         val dpm = dpm(activity)
         val admin = admin(activity)
         safely("home activity") { dpm.clearPackagePersistentPreferredActivities(admin, activity.packageName) }
