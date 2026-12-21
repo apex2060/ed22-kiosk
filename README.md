@@ -634,10 +634,19 @@ policy: {
 ```
 
 - **`allowedApps`**: as device owner, the lock task allowlist becomes Little Explorer + the file
-  picker + every app allowed right now for the active child (see [Allowed-apps rules](#allowed-apps-rules)),
-  so those apps can be opened (see `kiosk.apps.launch`) without leaving kiosk mode. If an app stops being
-  allowed while the kiosk isn't in front, the kiosk is brought back to the front. Apps are never hidden
-  or uninstalled. Without device owner, nothing is enforced and `status.policyNote` says so.
+  picker, Share sheet, permission prompts, camera / photo picker + every app allowed right now for the
+  active child (see [Allowed-apps rules](#allowed-apps-rules)), so those apps can be opened (see
+  `kiosk.apps.launch`) without leaving kiosk mode. If an app stops being allowed while the kiosk isn't
+  in front, the kiosk is brought back to the front. Launchable and Share-sheet apps that are not allowed
+  for the active child are **hidden** (`setApplicationHidden`) so they cannot appear on a Share sheet or
+  be opened from another app; if hiding a package is refused it is **suspended** instead. Hidden apps
+  stay listed in `status.installedApps` so a parent can still allow them. They are shown again when the
+  app becomes allowed, when the active child changes to one who may use it, when a parent pauses the
+  kiosk, and when device owner is removed. Essential system packages (keyboards, WebView, System UI,
+  camera, pickers, the chooser, dialer / telephony, Play services, Settings) are never hidden. On
+  Android 11+ lock task also sets `LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK`, so an allowed app
+  cannot start a non-allowlisted activity inside its own task (the Share-sheet escape). Apps are never
+  uninstalled. Without device owner, nothing is enforced and `status.policyNote` says so.
 - **`activeStudentId`** (top level of the doc, written by /mobile): see [the active child](#allowed-apps-rules).
 - **`locked: true`**: the native `#1F2A44` lock cover is not drawn. The WebView is kept on
   `/mobile` (and sent there if it had navigated away) so `/mobile` can show its pure-black

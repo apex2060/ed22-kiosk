@@ -662,6 +662,7 @@ object DeviceSync {
         }
         enforcementNote = ""
         KioskPolicy.setLockTaskPackages(ctx, allowed)
+        runCatching { AppHide.apply(ctx) }
         val gone = RemoteCommands.noLongerAllowed(lastAllowed, allowed, AppUsage.openPkg(ctx))
         lastAllowed = allowed
         if (gone.isNotEmpty() && !MainActivity.inForeground && !Prefs.isMaintenance(ctx)) {
@@ -832,12 +833,12 @@ object DeviceSync {
 
     fun installedApps(ctx: Context): List<Pair<String, String>> = launcherApps(ctx).map { it.pkg to it.label }
 
-    class LauncherApp(val pkg: String, val label: String, val versionCode: Long, val info: ResolveInfo, val versionName: String = "")
+    class LauncherApp(val pkg: String, val label: String, val versionCode: Long, val info: ResolveInfo?, val versionName: String = "")
 
     private fun launcherApps(ctx: Context): List<LauncherApp> {
         val pm = ctx.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return pm.queryIntentActivities(launcher, 0)
+        val found = pm.queryIntentActivities(launcher, 0)
             .filter { it.activityInfo.packageName != ctx.packageName }
             .distinctBy { it.activityInfo.packageName }
             .map { ri ->
@@ -846,7 +847,25 @@ object DeviceSync {
                 val vc = pi?.let { PackageInfoCompat.getLongVersionCode(it) } ?: -1L
                 LauncherApp(pkg, ri.loadLabel(pm).toString(), vc, ri, pi?.versionName.orEmpty())
             }
-            .sortedBy { it.label.lowercase() }
+            .associateBy { it.pkg }
+            .toMutableMap()
+        // Hidden apps drop out of queryIntentActivities; parents still need them in status.installedApps / apps.list.
+        for (pkg in AppHide.hiddenPackages(ctx)) {
+            if (pkg == ctx.packageName || pkg in found) continue
+            val hidden = hiddenLauncherApp(pm, pkg) ?: continue
+            found[pkg] = hidden
+        }
+        return found.values.sortedBy { it.label.lowercase() }
+    }
+
+    /** A launchable app the kiosk hid: label / version from MATCH_UNINSTALLED_PACKAGES (no ResolveInfo). */
+    private fun hiddenLauncherApp(pm: android.content.pm.PackageManager, pkg: String): LauncherApp? {
+        val flags = android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES
+        val pi = runCatching { pm.getPackageInfo(pkg, flags) }.getOrNull() ?: return null
+        val ai = runCatching { pm.getApplicationInfo(pkg, flags) }.getOrNull() ?: return null
+        val label = runCatching { ai.loadLabel(pm).toString() }.getOrDefault(pkg)
+        val vc = PackageInfoCompat.getLongVersionCode(pi)
+        return LauncherApp(pkg, label, vc, null, pi.versionName.orEmpty())
     }
 
     // --- icons ---
@@ -859,7 +878,9 @@ object DeviceSync {
         val key = "${app.pkg}:${app.versionCode}:$px"
         iconCache[key]?.let { return it.ifEmpty { null } }
         val url = try {
-            val drawable = app.info.loadIcon(ctx.packageManager)
+            val drawable = app.info?.loadIcon(ctx.packageManager)
+                ?: ctx.packageManager.getApplicationInfo(app.pkg, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                    .loadIcon(ctx.packageManager)
             val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
             drawable.setBounds(0, 0, px, px)
             drawable.draw(Canvas(bmp))
@@ -882,6 +903,8 @@ object DeviceSync {
     fun launch(ctx: Context, pkg: String) {
         if (!isAllowed(ctx, pkg)) throw IllegalStateException("$pkg is not allowed right now")
         if (EscapeGuard.isBlocked(pkg)) throw IllegalStateException("$pkg (system settings) is never opened from the kiosk")
+        // A just-allowed app may still be hidden from the previous policy; show it before asking for its launcher.
+        runCatching { AppHide.apply(ctx) }
         val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
             ?: throw IllegalArgumentException("$pkg has no launcher activity")
         // Lock task packages follow the rules as of now (a window may have just opened).
