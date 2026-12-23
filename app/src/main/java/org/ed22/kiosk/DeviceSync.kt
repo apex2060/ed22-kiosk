@@ -43,7 +43,7 @@ import kotlin.math.ceil
 
 /**
  * Links the device to its Firestore doc `share/library/myItems/<deviceDocId>` (created by /mobile).
- * Signs in with a custom token from the page, reports `status` (at start, on sign-in and every 15 min),
+ * Signs in with a custom token from the page, reports `status` (at start, on sign-in, every 3 min while running and every 15 min by WorkManager),
  * and listens to `policy`, which is cached in prefs so it still applies offline and after a reboot.
  * Runs in the Application, so it works while /mobile isn't loaded. All callbacks run on the main thread.
  */

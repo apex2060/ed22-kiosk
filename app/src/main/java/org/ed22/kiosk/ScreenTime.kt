@@ -126,7 +126,10 @@ object ScreenTime {
         override fun run() {
             if (!::app.isInitialized) return
             tick(app)
-            if (++beats % 2 == 0) runCatching { SharedTime.sync(app) } // the shared record every 2 minutes
+            if (++beats % 3 == 0) { // every 3 minutes: the shared record, and this tablet's status (Ryan, Dec 23 2026)
+                runCatching { SharedTime.sync(app) }
+                runCatching { DeviceSync.reportStatus(app) }
+            }
             handler.postDelayed(this, BEAT_MS)
         }
     }

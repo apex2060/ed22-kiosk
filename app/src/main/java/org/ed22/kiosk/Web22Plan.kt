@@ -67,10 +67,10 @@ object Web22Plan {
         const val VISITS = "visits"                   // kiosk: visits.{installKey} = one 22 Web install's day
         const val WEB = "web"                         // kiosk: web.{date, minutes, pages, blocked, activeSeconds}
         const val FLAGS = "flags"                     // filterCheck only ({} when the kiosk creates the doc)
-        const val DEVICES = "devices"                 // filterCheck only ({} when the kiosk creates the doc)
+        const val DEVICES = "devices"                 // devices.{installKey} = this tablet's name (kiosk); filterCheck names it by Android id
         const val SUMMARY = "summary"                 // both: rebuilt with roll on every write
         const val METRICS = "metrics"                 // both: rebuilt with roll on every write (whole map)
-        val NEVER_AFTER_CREATE = setOf(FLAGS, DEVICES)
+        val NEVER_AFTER_CREATE = setOf(FLAGS)
     }
 
     /** Phoenix when the tablet's zone id (status.timeZone) is missing or unknown. */
@@ -199,11 +199,11 @@ object Web22Plan {
     /**
      * What the kiosk merges (set with merge) inside its transaction, given the doc as read ([doc], null = new).
      * New doc: the base fields. Every write: dedupeKey, source, visits.{installKey}, web totals, at (latest),
-     * updatedOn, and summary + metrics rolled from the doc as it will be after this write. flags/devices are
-     * only ever written as {} on a new doc. [latest] picks the later of the stored `at` and [at].
+     * updatedOn, devices.{installKey} = [deviceName], and summary + metrics rolled from the doc as it will be after
+     * this write. flags is only ever written as {} on a new doc. [latest] picks the later of the stored `at` and [at].
      */
     fun mergeFields(day: Day, uid: String, doc: Map<String, Any?>?, at: Any?, updatedOn: Any?, updatedAt: Any?,
-                    latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?> {
+                    deviceName: String, latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         if (doc == null) out.putAll(base(day.studentId, day.date, uid, at))
         @Suppress("UNCHECKED_CAST")
@@ -214,6 +214,7 @@ object Web22Plan {
         out["source"] = source(day.date)
         out.putAll(roll(after))
         out[Doc.VISITS] = mapOf(day.deviceId to (day.entry + ("updatedAt" to updatedAt)))
+        out[Doc.DEVICES] = mapOf(day.deviceId to deviceName) // this install's label, as Linux writes devices['linux-' + id]
         out[Doc.WEB] = webTotals(day.date, visits)
         out["at"] = if (doc == null) at else latest(doc["at"], at)
         out["updatedOn"] = updatedOn

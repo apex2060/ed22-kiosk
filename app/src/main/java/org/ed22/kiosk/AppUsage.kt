@@ -50,6 +50,13 @@ object AppUsage {
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun dateKey(ms: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ms))
 
+    /** When this boot started (wall clock). Changes on every reboot; moves with a clock change. */
+    private fun bootMs() = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()
+
+    /** An open session saved before a reboot: its start time is from the previous boot, so its length is unknown. */
+    fun beforeReboot(s: JSONObject, bootMs: Long): Boolean =
+        if (s.has("bootMs")) Math.abs(s.optLong("bootMs") - bootMs) > 60_000L else s.optLong("startMs") < bootMs
+
     /**
      * Called after [pkg] was started. Ends any open session first. [resumed] = the same app is still in front after
      * the screen came back on: counted for the rules and appUsageByChild (no new open), not added to appUsage.
@@ -58,7 +65,7 @@ object AppUsage {
     fun start(ctx: Context, pkg: String, resumed: Boolean = false): Long {
         end(ctx)
         val now = System.currentTimeMillis()
-        val s = JSONObject().put("pkg", pkg).put("startMs", now)
+        val s = JSONObject().put("pkg", pkg).put("startMs", now).put("bootMs", bootMs())
             .put("studentId", Prefs.activeStudentId(ctx) ?: JSONObject.NULL)
         if (resumed) s.put("resumed", true)
         prefs(ctx).edit().putString(KEY_SESSION, s.toString()).commit()
@@ -85,6 +92,7 @@ object AppUsage {
         val raw = p.getString(KEY_SESSION, null) ?: return
         p.edit().remove(KEY_SESSION).commit()
         val s = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        if (beforeReboot(s, bootMs())) { Log.i(TAG, "${s.optString("pkg")}: open before a reboot, not counted"); return }
         val pkg = s.optString("pkg").takeIf { it.isNotBlank() } ?: return
         val start = s.optLong("startMs", 0L)
         val ms = System.currentTimeMillis() - start
@@ -136,6 +144,7 @@ object AppUsage {
 
     private fun openSession(ctx: Context): JSONObject? =
         prefs(ctx).getString(KEY_SESSION, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?.takeUnless { beforeReboot(it, bootMs()) }
 
     /** Ends the open session for the old child and, if an app was open, starts one for the new child around [change]. */
     @Synchronized

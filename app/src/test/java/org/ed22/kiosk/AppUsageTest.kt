@@ -76,5 +76,16 @@ class AppUsageTest {
         assertEquals(60L, p["seconds"]); assertTrue(p.containsKey("lastMs"))
     }
 
+    @Test fun sessionFromBeforeARebootIsDropped() {
+        val boot = 1_000_000_000L                       // this boot started
+        val open = JSONObject().put("pkg", "org.example.app").put("studentId", "test-student-1").put("startMs", boot + 3_600_000L)
+        assertFalse(AppUsage.beforeReboot(JSONObject(open.toString()).put("bootMs", boot), boot))
+        assertFalse(AppUsage.beforeReboot(JSONObject(open.toString()).put("bootMs", boot + 20_000L), boot)) // small clock step
+        assertTrue(AppUsage.beforeReboot(JSONObject(open.toString()).put("bootMs", boot - 7_200_000L), boot)) // previous boot
+        // saved by an older build (no bootMs): started before this boot = previous boot; started after = this boot
+        assertTrue(AppUsage.beforeReboot(JSONObject(open.toString()).put("startMs", boot - 60_000L), boot))
+        assertFalse(AppUsage.beforeReboot(open, boot))
+    }
+
     @Test fun featureListed() { assertTrue("usageLastUsed" in RemoteCommands.FEATURES) }
 }

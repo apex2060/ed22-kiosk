@@ -87,7 +87,7 @@ object SharedTimePlan {
 }
 
 /**
- * This tablet's side of the shared record: every 2 minutes ([ScreenTime] beat) it writes the minutes it counted per child (screen time
+ * This tablet's side of the shared record: every 3 minutes ([ScreenTime] beat) it writes the minutes it counted per child (screen time
  * as [SharedTimePlan.ALL], apps from [AppUsage]) that changed since the last acknowledged write, for today and yesterday, and reads the
  * active child's record for both days (overnight rules). Firestore queues writes while offline. Not on a House of Learning tablet.
  */

@@ -55,7 +55,7 @@ class Web22PlanTest {
 
     @Test fun newDocGetsTheSpecBaseFieldsPlusEveryWriteFields() {
         val day = check().first!!
-        val f = Web22Plan.mergeFields(day, "1Ryan", null, "AT", "NOW", "UPD")
+        val f = Web22Plan.mergeFields(day, "1Ryan", null, "AT", "NOW", "UPD", "Kitchen tablet")
         assertEquals(listOf("v", "studentId", "kind", "source", "planId", "title", "subject", "tags", "at", "by", "byRole", "href",
             "web", "flags", "devices", "dedupeKey", "summary", "metrics", "visits", "updatedOn"), f.keys.toList())
         assertEquals(1L, f["v"]); assertEquals("k1", f["studentId"]); assertEquals("progress", f["kind"])
@@ -63,7 +63,7 @@ class Web22PlanTest {
         assertNull(f["planId"]); assertNull(f["subject"]); assertNull(f["href"])
         assertEquals("22Web", f["title"]); assertEquals(emptyList<Any?>(), f["tags"]); assertEquals("AT", f["at"])
         assertEquals("1Ryan", f["by"]); assertEquals("system", f["byRole"])
-        assertEquals(emptyMap<String, Any?>(), f["flags"]); assertEquals(emptyMap<String, Any?>(), f["devices"])
+        assertEquals(emptyMap<String, Any?>(), f["flags"]); assertEquals(mapOf("22web-abc" to "Kitchen tablet"), f["devices"])
         assertEquals("tool:app:org.ed22.web22:2026-11-28", f["dedupeKey"])
         assertEquals("3 min · 2 pages · Top: khanacademy.org", f["summary"])
         assertEquals(mapOf("minutes" to 3L, "pages" to 2L, "count" to 2L, "flagged" to 0L), f["metrics"])
@@ -83,8 +83,9 @@ class Web22PlanTest {
             "visits" to mapOf("22web-other" to mapOf("minutes" to 10L, "pageViews" to 5L, "activeSeconds" to 600L,
                 "sites" to listOf(mapOf("host" to "www.KhanAcademy.org", "minutes" to 10L, "visits" to 5L)))),
         )
-        val f = Web22Plan.mergeFields(day, "1Ryan", doc, "AT", "NOW", "UPD") { old, new -> if (old == "OLD_AT") "LATEST" else new }
-        assertEquals(setOf("dedupeKey", "source", "summary", "metrics", "visits", "web", "at", "updatedOn"), f.keys)
+        val f = Web22Plan.mergeFields(day, "1Ryan", doc, "AT", "NOW", "UPD", "Kitchen tablet") { old, new -> if (old == "OLD_AT") "LATEST" else new }
+        assertEquals(setOf("dedupeKey", "source", "summary", "metrics", "visits", "devices", "web", "at", "updatedOn"), f.keys)
+        assertEquals(mapOf("22web-abc" to "Kitchen tablet"), f["devices"])   // only this install; merge keeps filterCheck names
         Web22Plan.Doc.NEVER_AFTER_CREATE.forEach { assertFalse(it, f.containsKey(it)) }
         assertEquals("tool:app:org.ed22.web22:2026-11-28", f["dedupeKey"])
         assertEquals(setOf("22web-abc"), (f["visits"] as Map<*, *>).keys)     // other installs are not rewritten

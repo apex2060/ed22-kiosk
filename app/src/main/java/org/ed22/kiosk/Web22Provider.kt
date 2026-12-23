@@ -31,7 +31,7 @@ import java.util.concurrent.TimeoutException
  *  - `status`    -> {signedIn, studentId}  the child using the tablet ("" = parent mode / nobody)
  *  - `putDay`    {studentId, date, doc} -> {result: ok|queued|denied|error, reason}
  *                merges into students/{studentId}/team/portfolio/activity/22web:{date} (one doc per child per day;
- *                visits.{installKey} per 22 Web install; flags/devices only as {} on a new doc) in one transaction
+ *                visits.{installKey} per 22 Web install and devices.{installKey} = this tablet's name; flags only as {} on a new doc) in one transaction
  *  - `siteToken` -> {token, uid}  an explorerAuth custom token for ed22.org pages in 22 Web (never logged)
  *  - `filterCheck` {body} -> {result: ok|error|denied, status}  POSTs 22 Web's filter-check/1 report to
  *                [Web22Plan.FILTER_URL] with this kiosk's JWT; ok = stored, denied = drop, error = retry later
@@ -90,7 +90,8 @@ class Web22Provider : ContentProvider() {
             Tasks.await(db.runTransaction { tx ->
                 val snap = tx.get(ref)
                 val doc = if (snap.exists()) snap.data.orEmpty() else null
-                tx.set(ref, Web22Plan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(),
+                val name = DeviceSync.deviceTitle(ctx).ifEmpty { android.os.Build.MODEL }.take(60)
+                tx.set(ref, Web22Plan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(), name,
                     latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }), SetOptions.merge())
                 null
             }, 15, TimeUnit.SECONDS)
