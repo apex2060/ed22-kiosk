@@ -32,6 +32,15 @@ object Web22Plan {
     const val M_GET_SNAP = "getSnap"
     const val SNAP_CMD = "web22Snap"
     const val SNAP_DOC = "web22Snap"
+
+    // On-demand 22 Web viewport live stream over atfiliate-realtime (org.ed22.web22.snapshots startStream/stopStream).
+    const val STREAM_CMD = "web22Stream"
+    const val M_START_STREAM = "startStream"
+    const val M_STOP_STREAM = "stopStream"
+    const val REALTIME_TICKET_URL = "https://us.ed22.org/project/admin/cloud/realtimeTicket"
+
+    fun streamAction(cmd: JSONObject?): String? =
+        cmd?.optString("action")?.takeIf { it == "start" || it == "stop" }
     private val SNAP_ID = Regex("^[a-f0-9]{16,32}$")
 
     fun validSnapId(id: String?): Boolean = id != null && SNAP_ID.matches(id)

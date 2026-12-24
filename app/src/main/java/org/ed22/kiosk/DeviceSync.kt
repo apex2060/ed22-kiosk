@@ -32,6 +32,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -355,6 +357,8 @@ object DeviceSync {
             }.start()
             // On-demand 22 Web local snapshot fetch: background-only, writes single slot items/web22Snap.
             Web22Plan.SNAP_CMD -> Thread { fetchWeb22Snap(cmd) }.start()
+            // On-demand 22 Web viewport live stream over atfiliate-realtime (fetches device ticket, forwards to 22 Web).
+            Web22Plan.STREAM_CMD -> Thread { handleWeb22Stream(cmd) }.start()
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
         }
     }
@@ -393,6 +397,75 @@ object DeviceSync {
         } else {
             write(Web22Plan.snapResponse(id, snapId, false, error = b?.getString("reason").orEmpty().ifEmpty { "not_found" }, atMs = System.currentTimeMillis()))
         }
+    }
+
+    /** Starts or stops 22 Web's viewport live stream over atfiliate-realtime. Fetches a short-lived device ticket with the kiosk JWT so no ticket ever touches Firestore. */
+    private fun handleWeb22Stream(cmd: JSONObject) {
+        val action = Web22Plan.streamAction(cmd)
+        if (action == null) {
+            reportRemote(cmd, false, "bad_action")
+            return
+        }
+        if (!Web22Provider.snapProviderVerified(app)) {
+            reportRemote(cmd, false, "not_installed")
+            return
+        }
+        val uri = Uri.parse("content://${Web22Plan.SNAP_AUTHORITY}")
+        if (action == "stop") {
+            val b = runCatching { app.contentResolver.call(uri, Web22Plan.M_STOP_STREAM, null, null) }.getOrNull()
+            reportRemote(cmd, b?.getBoolean("ok") == true, b?.getString("reason").orEmpty())
+            return
+        }
+        val user = auth.currentUser
+        val deviceId = deviceDocId(app)
+        if (user == null || deviceId.isNullOrBlank() || deviceId.contains('/')) {
+            reportRemote(cmd, false, "not_linked")
+            return
+        }
+        val jwt = runCatching { Tasks.await(user.getIdToken(false), 10, TimeUnit.SECONDS).token }.getOrNull()
+        if (jwt.isNullOrBlank()) {
+            reportRemote(cmd, false, "no_token")
+            return
+        }
+        val ticketJson = fetchWeb22StreamTicket(jwt, deviceId)
+        if (ticketJson == null) {
+            reportRemote(cmd, false, "ticket_failed")
+            return
+        }
+        val extras = Bundle().apply {
+            putString("wsUrl", ticketJson.optString("wsUrl"))
+            putString("ticket", ticketJson.optString("ticket"))
+            putString("channel", ticketJson.optString("channel"))
+            putString("origin", ticketJson.optString("origin"))
+        }
+        val b = runCatching { app.contentResolver.call(uri, Web22Plan.M_START_STREAM, null, extras) }.getOrNull()
+        val ok = b?.getBoolean("ok") == true
+        reportRemote(cmd, ok, if (ok) "" else b?.getString("reason").orEmpty().ifEmpty { "start_failed" })
+    }
+
+    private fun fetchWeb22StreamTicket(jwt: String, deviceId: String): JSONObject? = try {
+        val c = (URL(Web22Plan.REALTIME_TICKET_URL).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try {
+            val body = JSONObject()
+                .put("jwt", jwt)
+                .put("type", "web22")
+                .put("deviceId", deviceId)
+                .put("role", "device")
+                .toString()
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (c.responseCode !in 200..299) null
+            else JSONObject(c.inputStream.use { String(it.readBytes(), Charsets.UTF_8) })
+        } finally {
+            c.disconnect()
+        }
+    } catch (_: Exception) {
+        null
     }
 
     /** Remote getLocation (/me): kiosk.getLocation's lookup (KioskBridge.lookupLocation), saved as status.location. */

@@ -44,14 +44,16 @@ object RemoteCommands {
         "update",
         // policy.command web22Snap: fetch one local 3-day WebP snapshot from 22 Web on demand into items/web22Snap.
         Web22Plan.SNAP_CMD,
+        // policy.command web22Stream: start/stop 22 Web 1–2 fps viewport live stream over atfiliate-realtime.
+        Web22Plan.STREAM_CMD,
     )
 
     /** Commands with an epoch-ms id that are only run while fresh and while the device is not locked. */
-    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "holLogout", "playWindow", "playWindowClose", AppInstallPlan.TYPE, "openUrl", Web22Plan.SNAP_CMD)
+    val TIMED_TYPES = setOf("openApp", "openTool", "ring", "ringStop", "holLogout", "playWindow", "playWindowClose", AppInstallPlan.TYPE, "openUrl", Web22Plan.SNAP_CMD, Web22Plan.STREAM_CMD)
 
     /** Timed commands that also run while the device is locked (a lost device must ring; the parent may want to see the lock screen;
      *  an install runs in the background and opens nothing). */
-    val RING_TYPES = setOf("ring", "ringStop", "holLogout", AppInstallPlan.TYPE, Web22Plan.SNAP_CMD)
+    val RING_TYPES = setOf("ring", "ringStop", "holLogout", AppInstallPlan.TYPE, Web22Plan.SNAP_CMD, Web22Plan.STREAM_CMD)
 
     /** [run] = do it; [handled] = remember the id so it never runs again; [reason] for the log when not run. */
     data class Decision(val run: Boolean, val handled: Boolean, val reason: String)

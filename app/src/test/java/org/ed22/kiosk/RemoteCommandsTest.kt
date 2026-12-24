@@ -3,6 +3,7 @@ package org.ed22.kiosk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
@@ -165,5 +166,26 @@ class RemoteCommandsTest {
             null, now, locked = false, isAllowed = allowStore,
         )
         assertFalse(stale.run); assertTrue(stale.handled)
+    }
+
+    @Test
+    fun web22StreamRunsWhileLockedRequiresFreshIdAndValidatesAction() {
+        assertTrue(Web22Plan.STREAM_CMD in RemoteCommands.FEATURES)
+        assertTrue(Web22Plan.STREAM_CMD in RemoteCommands.TIMED_TYPES)
+        assertTrue(Web22Plan.STREAM_CMD in RemoteCommands.RING_TYPES)
+        val cmd = JSONObject().put("id", now.toString()).put("type", Web22Plan.STREAM_CMD).put("action", "start")
+        val lockedRun = RemoteCommands.decide(cmd, null, now + 1_000, locked = true, isAllowed = allowStore)
+        assertTrue(lockedRun.run); assertTrue(lockedRun.handled)
+        val dup = RemoteCommands.decide(cmd, now.toString(), now + 1_000, locked = true, isAllowed = allowStore)
+        assertFalse(dup.run); assertFalse(dup.handled)
+        val stale = RemoteCommands.decide(
+            JSONObject().put("id", (now - 121_000).toString()).put("type", Web22Plan.STREAM_CMD).put("action", "start"),
+            null, now, locked = false, isAllowed = allowStore,
+        )
+        assertFalse(stale.run); assertTrue(stale.handled)
+        assertEquals("start", Web22Plan.streamAction(cmd))
+        assertEquals("stop", Web22Plan.streamAction(JSONObject().put("action", "stop")))
+        assertNull(Web22Plan.streamAction(JSONObject().put("action", "other")))
+        assertNull(Web22Plan.streamAction(JSONObject()))
     }
 }
