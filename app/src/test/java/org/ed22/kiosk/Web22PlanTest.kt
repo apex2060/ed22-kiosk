@@ -221,4 +221,14 @@ class Web22PlanTest {
         assertEquals("not_found", err["error"])
         assertNull(err["data"])
     }
+
+    @Test fun auditIdValidationAndConstants() {
+        assertEquals("web22Audit", Web22Plan.AUDIT_CMD)
+        assertEquals("streamAudit", Web22Plan.M_STREAM_AUDIT)
+        assertTrue(Web22Plan.validAuditId("0123456789abcdef"))
+        assertFalse(Web22Plan.validAuditId("0123456789abcdef01234567"))
+        assertFalse(Web22Plan.validAuditId("0123456789ABCDEF"))
+        assertFalse(Web22Plan.validAuditId("../etc/passwd"))
+        assertFalse(Web22Plan.validAuditId(null))
+    }
 }

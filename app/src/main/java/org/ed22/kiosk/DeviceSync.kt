@@ -359,6 +359,8 @@ object DeviceSync {
             Web22Plan.SNAP_CMD -> Thread { fetchWeb22Snap(cmd) }.start()
             // On-demand 22 Web viewport live stream over atfiliate-realtime (fetches device ticket, forwards to 22 Web).
             Web22Plan.STREAM_CMD -> Thread { handleWeb22Stream(cmd) }.start()
+            // On-demand 22 Web flagged audit image stream over atfiliate-realtime (zero Firestore image writes).
+            Web22Plan.AUDIT_CMD -> Thread { handleWeb22Audit(cmd) }.start()
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
         }
     }
@@ -439,6 +441,46 @@ object DeviceSync {
             putString("origin", ticketJson.optString("origin"))
         }
         val b = runCatching { app.contentResolver.call(uri, Web22Plan.M_START_STREAM, null, extras) }.getOrNull()
+        val ok = b?.getBoolean("ok") == true
+        reportRemote(cmd, ok, if (ok) "" else b?.getString("reason").orEmpty().ifEmpty { "start_failed" })
+    }
+
+    /** Streams one locally saved flagged audit image from 22 Web over atfiliate-realtime. */
+    private fun handleWeb22Audit(cmd: JSONObject) {
+        val auditId = cmd.optString("auditId")
+        if (!Web22Plan.validAuditId(auditId)) {
+            reportRemote(cmd, false, "bad_id")
+            return
+        }
+        if (!Web22Provider.snapProviderVerified(app)) {
+            reportRemote(cmd, false, "not_installed")
+            return
+        }
+        val user = auth.currentUser
+        val deviceId = deviceDocId(app)
+        if (user == null || deviceId.isNullOrBlank() || deviceId.contains('/')) {
+            reportRemote(cmd, false, "not_linked")
+            return
+        }
+        val jwt = runCatching { Tasks.await(user.getIdToken(false), 10, TimeUnit.SECONDS).token }.getOrNull()
+        if (jwt.isNullOrBlank()) {
+            reportRemote(cmd, false, "no_token")
+            return
+        }
+        val ticketJson = fetchWeb22StreamTicket(jwt, deviceId)
+        if (ticketJson == null) {
+            reportRemote(cmd, false, "ticket_failed")
+            return
+        }
+        val uri = Uri.parse("content://${Web22Plan.SNAP_AUTHORITY}")
+        val extras = Bundle().apply {
+            putString("auditId", auditId)
+            putString("wsUrl", ticketJson.optString("wsUrl"))
+            putString("ticket", ticketJson.optString("ticket"))
+            putString("channel", ticketJson.optString("channel"))
+            putString("origin", ticketJson.optString("origin"))
+        }
+        val b = runCatching { app.contentResolver.call(uri, Web22Plan.M_STREAM_AUDIT, null, extras) }.getOrNull()
         val ok = b?.getBoolean("ok") == true
         reportRemote(cmd, ok, if (ok) "" else b?.getString("reason").orEmpty().ifEmpty { "start_failed" })
     }

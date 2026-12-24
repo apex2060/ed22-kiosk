@@ -37,13 +37,19 @@ object Web22Plan {
     const val STREAM_CMD = "web22Stream"
     const val M_START_STREAM = "startStream"
     const val M_STOP_STREAM = "stopStream"
+    // On-demand ephemeral flagged audit image stream over atfiliate-realtime.
+    const val AUDIT_CMD = "web22Audit"
+    const val M_STREAM_AUDIT = "streamAudit"
     const val REALTIME_TICKET_URL = "https://us.ed22.org/project/admin/cloud/realtimeTicket"
 
     fun streamAction(cmd: JSONObject?): String? =
         cmd?.optString("action")?.takeIf { it == "start" || it == "stop" }
     private val SNAP_ID = Regex("^[a-f0-9]{16,32}$")
+    private val AUDIT_ID = Regex("^[a-f0-9]{16}$")
 
     fun validSnapId(id: String?): Boolean = id != null && SNAP_ID.matches(id)
+
+    fun validAuditId(id: String?): Boolean = id != null && AUDIT_ID.matches(id)
 
     fun snapResponse(
         id: String,

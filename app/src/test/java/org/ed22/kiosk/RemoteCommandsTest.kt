@@ -188,4 +188,15 @@ class RemoteCommandsTest {
         assertNull(Web22Plan.streamAction(JSONObject().put("action", "other")))
         assertNull(Web22Plan.streamAction(JSONObject()))
     }
+
+    @Test fun web22AuditRunsWhileLockedAndDropsWhenStale() {
+        assertTrue(Web22Plan.AUDIT_CMD in RemoteCommands.FEATURES)
+        val fresh = JSONObject().put("id", "100000").put("type", Web22Plan.AUDIT_CMD).put("auditId", "0123456789abcdef")
+        val d1 = RemoteCommands.decide(fresh, null, 105_000L, locked = true) { false }
+        assertTrue(d1.run)
+        assertTrue(d1.handled)
+        val d2 = RemoteCommands.decide(fresh, null, 100_000L + RemoteCommands.OPEN_APP_MAX_AGE_MS + 1_000L, locked = false) { true }
+        assertFalse(d2.run)
+        assertTrue(d2.handled)
+    }
 }
