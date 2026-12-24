@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -351,7 +353,45 @@ object DeviceSync {
                     ?: app.getSharedPreferences("kiosk_update", Context.MODE_PRIVATE).getString("status", "") ?: ""
                 reportRemote(cmd, r.isSuccess, why)
             }.start()
+            // On-demand 22 Web local snapshot fetch: background-only, writes single slot items/web22Snap.
+            Web22Plan.SNAP_CMD -> Thread { fetchWeb22Snap(cmd) }.start()
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
+        }
+    }
+
+    /** Pulls one local 3-day WebP snapshot from 22 Web and writes it to items/web22Snap on this device doc. */
+    private fun fetchWeb22Snap(cmd: JSONObject) {
+        val id = RemoteCommands.id(cmd) ?: return
+        val snapId = cmd.optString("snapId")
+        val ref = deviceRef(app) ?: return
+        if (auth.currentUser == null) return
+        val snapRef = ref.collection("items").document(Web22Plan.SNAP_DOC)
+        fun write(payload: Map<String, Any?>) {
+            snapRef.set(payload).addOnFailureListener { e -> Log.w(TAG, "items/web22Snap write failed", e) }
+        }
+        val now = System.currentTimeMillis()
+        if (!Web22Plan.validSnapId(snapId)) {
+            write(Web22Plan.snapResponse(id, snapId, false, error = "bad_id", atMs = now))
+            return
+        }
+        if (!Web22Provider.snapProviderVerified(app)) {
+            write(Web22Plan.snapResponse(id, snapId, false, error = "not_installed", atMs = now))
+            return
+        }
+        val b = runCatching {
+            app.contentResolver.call(
+                Uri.parse("content://${Web22Plan.SNAP_AUTHORITY}"),
+                Web22Plan.M_GET_SNAP,
+                null,
+                Bundle().apply { putString("snapId", snapId) },
+            )
+        }.getOrNull()
+        val ok = b?.getBoolean("ok") == true
+        val data = b?.getString("data").orEmpty()
+        if (ok && data.isNotEmpty()) {
+            write(Web22Plan.snapResponse(id, snapId, true, b?.getString("mime").orEmpty().ifEmpty { "image/webp" }, data, "", System.currentTimeMillis()))
+        } else {
+            write(Web22Plan.snapResponse(id, snapId, false, error = b?.getString("reason").orEmpty().ifEmpty { "not_found" }, atMs = System.currentTimeMillis()))
         }
     }
 

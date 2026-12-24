@@ -27,6 +27,29 @@ object Web22Plan {
     const val M_SITE_TOKEN = "siteToken"
     const val M_FILTER_CHECK = "filterCheck"
 
+    // On-demand 3-day local WebP snapshot pull from 22 Web (org.ed22.web22.snapshots -> items/web22Snap).
+    const val SNAP_AUTHORITY = "org.ed22.web22.snapshots"
+    const val M_GET_SNAP = "getSnap"
+    const val SNAP_CMD = "web22Snap"
+    const val SNAP_DOC = "web22Snap"
+    private val SNAP_ID = Regex("^[a-f0-9]{16,32}$")
+
+    fun validSnapId(id: String?): Boolean = id != null && SNAP_ID.matches(id)
+
+    fun snapResponse(
+        id: String,
+        snapId: String,
+        ok: Boolean,
+        mime: String = "",
+        data: String = "",
+        error: String = "",
+        atMs: Long,
+    ): Map<String, Any?> = if (ok) {
+        linkedMapOf("id" to id, "snapId" to snapId, "ok" to true, "mime" to mime, "data" to data, "at" to atMs)
+    } else {
+        linkedMapOf("id" to id, "snapId" to snapId, "ok" to false, "error" to error, "at" to atMs)
+    }
+
     /** 22 Web's image-filter report (metadata only, never pixels), forwarded unchanged except device.studentId / deviceId. */
     const val FILTER_URL = "https://us.ed22.org/project/mobile/cloud/filterCheck"
     const val FILTER_SCHEMA = "org.ed22.22web.filter-check/1"
@@ -203,7 +226,7 @@ object Web22Plan {
      * this write. flags is only ever written as {} on a new doc. [latest] picks the later of the stored `at` and [at].
      */
     fun mergeFields(day: Day, uid: String, doc: Map<String, Any?>?, at: Any?, updatedOn: Any?, updatedAt: Any?,
-                    deviceName: String, latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?> {
+                    deviceName: String, deviceDocId: String = "", latest: (Any?, Any?) -> Any? = { _, b -> b }): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         if (doc == null) out.putAll(base(day.studentId, day.date, uid, at))
         @Suppress("UNCHECKED_CAST")
@@ -213,7 +236,11 @@ object Web22Plan {
         out["dedupeKey"] = dedupeKey(day.date)
         out["source"] = source(day.date)
         out.putAll(roll(after))
-        out[Doc.VISITS] = mapOf(day.deviceId to (day.entry + ("updatedAt" to updatedAt)))
+        val visitEntry = LinkedHashMap(day.entry).apply {
+            put("updatedAt", updatedAt)
+            if (deviceDocId.isNotBlank()) put("deviceId", deviceDocId)
+        }
+        out[Doc.VISITS] = mapOf(day.deviceId to visitEntry)
         out[Doc.DEVICES] = mapOf(day.deviceId to deviceName) // this install's label, as Linux writes devices['linux-' + id]
         out[Doc.WEB] = webTotals(day.date, visits)
         out["at"] = if (doc == null) at else latest(doc["at"], at)

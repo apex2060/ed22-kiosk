@@ -92,6 +92,7 @@ class Web22Provider : ContentProvider() {
                 val doc = if (snap.exists()) snap.data.orEmpty() else null
                 val name = DeviceSync.deviceTitle(ctx).ifEmpty { android.os.Build.MODEL }.take(60)
                 tx.set(ref, Web22Plan.mergeFields(day, uid, doc, at, FieldValue.serverTimestamp(), FieldValue.serverTimestamp(), name,
+                    deviceDocId = DeviceSync.deviceDocId(ctx).orEmpty(),
                     latest = { old, new -> if (old is Timestamp && new is Timestamp && old > new) old else new }), SetOptions.merge())
                 null
             }, 15, TimeUnit.SECONDS)
@@ -166,5 +167,11 @@ class Web22Provider : ContentProvider() {
             }
             sigs.orEmpty().map { s -> MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
         } catch (e: Exception) { emptySet() }
+
+        /** True when 22 Web's snapshot ContentProvider belongs to org.ed22.web22 signed with [Web22Plan.CERTS]. */
+        fun snapProviderVerified(ctx: Context): Boolean {
+            val info = runCatching { ctx.packageManager.resolveContentProvider(Web22Plan.SNAP_AUTHORITY, 0) }.getOrNull() ?: return false
+            return info.packageName == Web22Plan.PKG && certs(ctx, Web22Plan.PKG).any { it.lowercase() in Web22Plan.CERTS }
+        }
     }
 }

@@ -196,4 +196,29 @@ class Web22PlanTest {
         assertEquals("Bearer JWT", h["Authorization"]); assertEquals("android-id", h["X-Ed22-Device"]); assertEquals("application/json", h["Content-Type"])
         assertEquals("https://us.ed22.org/project/mobile/cloud/filterCheck", Web22Plan.FILTER_URL)
     }
+
+    @Test fun mergeFieldsRecordsDeviceDocIdForSnapshots() {
+        val (day, _) = check(sid = "stu_fake_snap_02", json = doc(sid = "stu_fake_snap_02").toString(), active = "stu_fake_snap_02")
+        assertNotNull(day)
+        val m = Web22Plan.mergeFields(day!!, "1Parent", null, 100L, 100L, 100L, "Kids Phone", deviceDocId = "exp_1Parent_dev9")
+        @Suppress("UNCHECKED_CAST")
+        val visits = m[Web22Plan.Doc.VISITS] as Map<String, Map<String, Any?>>
+        assertEquals("exp_1Parent_dev9", visits[day.deviceId]?.get("deviceId"))
+    }
+
+    @Test fun snapIdValidationAndResponseShape() {
+        assertTrue(Web22Plan.validSnapId("0123456789abcdef"))
+        assertTrue(Web22Plan.validSnapId("a1b2c3d4e5f60718293a4b5c"))
+        assertFalse(Web22Plan.validSnapId("../etc/passwd"))
+        assertFalse(Web22Plan.validSnapId("short"))
+        assertFalse(Web22Plan.validSnapId(null))
+        val ok = Web22Plan.snapResponse("123", "0123456789abcdef", true, "image/webp", "UklGRg==", "", 999L)
+        assertEquals(true, ok["ok"])
+        assertEquals("image/webp", ok["mime"])
+        assertEquals("UklGRg==", ok["data"])
+        val err = Web22Plan.snapResponse("123", "0123456789abcdef", false, error = "not_found", atMs = 999L)
+        assertEquals(false, err["ok"])
+        assertEquals("not_found", err["error"])
+        assertNull(err["data"])
+    }
 }

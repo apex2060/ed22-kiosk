@@ -149,4 +149,21 @@ class RemoteCommandsTest {
         assertTrue(RemoteCommands.noLongerAllowed(setOf(store), setOf(store), store).isEmpty())
         assertTrue(RemoteCommands.noLongerAllowed(null, emptySet(), null).isEmpty())
     }
+
+    @Test
+    fun web22SnapRunsWhileLockedAndRequiresFreshId() {
+        assertTrue(Web22Plan.SNAP_CMD in RemoteCommands.FEATURES)
+        assertTrue(Web22Plan.SNAP_CMD in RemoteCommands.TIMED_TYPES)
+        assertTrue(Web22Plan.SNAP_CMD in RemoteCommands.RING_TYPES)
+        val cmd = JSONObject().put("id", now.toString()).put("type", Web22Plan.SNAP_CMD).put("snapId", "0123456789abcdef")
+        val lockedRun = RemoteCommands.decide(cmd, null, now + 1_000, locked = true, isAllowed = allowStore)
+        assertTrue(lockedRun.run); assertTrue(lockedRun.handled)
+        val dup = RemoteCommands.decide(cmd, now.toString(), now + 1_000, locked = true, isAllowed = allowStore)
+        assertFalse(dup.run); assertFalse(dup.handled)
+        val stale = RemoteCommands.decide(
+            JSONObject().put("id", (now - 121_000).toString()).put("type", Web22Plan.SNAP_CMD).put("snapId", "0123456789abcdef"),
+            null, now, locked = false, isAllowed = allowStore,
+        )
+        assertFalse(stale.run); assertTrue(stale.handled)
+    }
 }
