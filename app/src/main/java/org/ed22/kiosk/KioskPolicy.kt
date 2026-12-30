@@ -132,8 +132,7 @@ object KioskPolicy {
             // Family window: only Play and Google services. House window: every launchable app, so Install More can use the tablet.
             val packages = HolPlayPlan.lockTaskPackages(
                 PlaySetupPlan.lockTaskPackages(base, playOpen),
-                HolDevice.on(ctx),
-                playOpen,
+                PlaySetup.houseAllowAll(ctx),
                 runCatching { AppHide.launcherPackages(ctx) }.getOrDefault(emptyList()),
                 AppHide.hiddenPackages(ctx),
             )

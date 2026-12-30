@@ -41,6 +41,7 @@ object Prefs {
 
     private const val KEY_PLAY_UNTIL = "playSetupUntil"
     private const val KEY_PLAY_BOOT = "playSetupBoot"
+    private const val KEY_PLAY_HOUSE_ALL = "playSetupHouseAll"
 
     /** The stored "Set up Google Play" window ([PlaySetupPlan]), or null. */
     fun playSetup(ctx: Context): PlaySetupPlan.State? {
@@ -49,13 +50,18 @@ object Prefs {
         return if (until > 0L) PlaySetupPlan.State(until, p.getInt(KEY_PLAY_BOOT, -1)) else null
     }
 
-    /** Synchronously saved, so a process restart right after still sees it. */
-    fun startPlaySetup(ctx: Context, s: PlaySetupPlan.State) {
-        prefs(ctx).edit().putLong(KEY_PLAY_UNTIL, s.until).putInt(KEY_PLAY_BOOT, s.boot).commit()
+    /** Synchronously saved, so a process restart right after still sees it. [houseAllowAll] is set only by the house explorer `playWindow` command. */
+    fun startPlaySetup(ctx: Context, s: PlaySetupPlan.State, houseAllowAll: Boolean = false) {
+        val e = prefs(ctx).edit().putLong(KEY_PLAY_UNTIL, s.until).putInt(KEY_PLAY_BOOT, s.boot)
+        if (houseAllowAll) e.putBoolean(KEY_PLAY_HOUSE_ALL, true) else e.remove(KEY_PLAY_HOUSE_ALL)
+        e.commit()
     }
 
+    /** True only while the current window was opened by the house explorer `playWindow` command. */
+    fun housePlayAllowAll(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_PLAY_HOUSE_ALL, false)
+
     fun endPlaySetup(ctx: Context) {
-        prefs(ctx).edit().remove(KEY_PLAY_UNTIL).remove(KEY_PLAY_BOOT).commit()
+        prefs(ctx).edit().remove(KEY_PLAY_UNTIL).remove(KEY_PLAY_BOOT).remove(KEY_PLAY_HOUSE_ALL).commit()
     }
 
     private const val KEY_APP_INSTALL = "appInstall"

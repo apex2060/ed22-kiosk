@@ -58,7 +58,7 @@ object AppHide {
         val suspendedByUs = prefs.getStringSet(KEY_SUSPENDED, emptySet()).orEmpty().toSet()
         val smsHidden = ctx.getSharedPreferences(SMS_FILE, Context.MODE_PRIVATE)
             .getStringSet(SMS_HIDDEN, emptySet()).orEmpty().toSet()
-        val paused = forcePaused || HolPlayPlan.hidePaused(Prefs.isMaintenance(ctx), HolDevice.on(ctx), PlaySetup.isOpen(ctx))
+        val paused = forcePaused || HolPlayPlan.hidePaused(Prefs.isMaintenance(ctx), PlaySetup.houseAllowAll(ctx))
         val allowed = if (paused) emptySet() else DeviceSync.allowedPackages(ctx)
         val helpers = helpers(ctx)
         val keep = AppHidePlan.keep(ctx.packageName, allowed, helpers, PlaySetup.isOpen(ctx))

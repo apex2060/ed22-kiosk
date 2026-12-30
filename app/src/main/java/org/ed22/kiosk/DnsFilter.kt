@@ -150,7 +150,7 @@ object DnsFilter {
         val now = System.currentTimeMillis()
         val hol = HolDevice.on(app)
         // House Install More: lift the web filter for the window without forgetting policy.dns.
-        val dns = if (HolPlayPlan.allowAll(hol, PlaySetup.isOpen(app))) null else stored
+        val dns = if (PlaySetup.houseAllowAll(app)) null else stored
         val sid = Prefs.activeStudentId(app)
         val pick = DnsPlan.pick(dns, if (hol) null else sid, now, ZoneId.systemDefault(), hol)
         val before = state(app)

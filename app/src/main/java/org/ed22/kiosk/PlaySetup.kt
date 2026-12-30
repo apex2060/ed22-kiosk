@@ -104,6 +104,10 @@ object PlaySetup {
     fun isOpen(ctx: Context): Boolean =
         PlaySetupPlan.open(Prefs.playSetup(ctx), System.currentTimeMillis(), boot(ctx))
 
+    /** Allow-all only for a still-open window that the house explorer `playWindow` command opened. */
+    fun houseAllowAll(ctx: Context): Boolean =
+        HolPlayPlan.allowAll(Prefs.housePlayAllowAll(ctx), isOpen(ctx))
+
     fun status(ctx: Context): PlaySetupPlan.Status =
         PlaySetupPlan.status(Prefs.playSetup(ctx), System.currentTimeMillis(), boot(ctx))
 
@@ -111,7 +115,7 @@ object PlaySetup {
 
     /** Opens or extends the window and starts Google Play. Throws if Play cannot be started; the kiosk stays locked. */
     fun open(ctx: Context, requestedMinutes: Int? = null): JSONObject {
-        val r = if (HolDevice.on(ctx)) houseOpenOrError(ctx, requestedMinutes) else openOrError(ctx, requestedMinutes)
+        val r = openOrError(ctx, requestedMinutes)
         if (!r.ok) throw IllegalStateException(r.why)
         return statusJson(ctx)
     }
@@ -158,7 +162,8 @@ object PlaySetup {
         if (KioskPolicy.isDeviceOwner(c)) {
             val now = System.currentTimeMillis()
             val until = PlaySetupPlan.deadline(now, minutes)
-            Prefs.startPlaySetup(c, PlaySetupPlan.State(until, boot(c)))
+            // Flag first, so apply() unhides apps before the Play lookup below.
+            Prefs.startPlaySetup(c, PlaySetupPlan.State(until, boot(c)), houseAllowAll = true)
             KioskPolicy.apply(c)
             runCatching { DnsFilter.refresh("house play window") }
             schedule(c, until)
@@ -194,11 +199,12 @@ object PlaySetup {
      */
     fun close(ctx: Context, bringKioskBack: Boolean = true): JSONObject {
         val c = ctx.applicationContext
+        val liftedDns = Prefs.housePlayAllowAll(c)
         Prefs.endPlaySetup(c)
         runCatching { cancel(c) }
         if (KioskPolicy.isDeviceOwner(c) && !Prefs.isMaintenance(c)) {
             runCatching { KioskPolicy.apply(c) }
-            if (HolDevice.on(c)) runCatching { DnsFilter.refresh("play window closed") }
+            if (liftedDns) runCatching { DnsFilter.refresh("play window closed") }
             if (bringKioskBack && !MainActivity.inForeground) runCatching { DeviceSync.returnToKiosk(c, "Google Play setup ended") }
         }
         emit(c)

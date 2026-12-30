@@ -490,7 +490,7 @@ class MainActivity : AppCompatActivity() {
             waitingOnResult = fileCallback != null || permissionInFlight,
             ownsScreen = CrashGuard.shouldOwnScreen(this),
             playSetupOpen = PlaySetup.isOpen(this),
-            houseAllowAll = HolPlayPlan.allowAll(HolDevice.on(this), PlaySetup.isOpen(this)),
+            houseAllowAll = PlaySetup.houseAllowAll(this),
         )
         if (reclaim) {
             KioskLog.add(this, "foreignScreen", "Closed ${top?.flattenToShortString()} that opened inside Little Explorer", important = true)

@@ -898,7 +898,7 @@ object DeviceSync {
         if (Looper.myLooper() != Looper.getMainLooper()) { handler.post { returnToKiosk(c, why) }; return }
         if (MainActivity.inForeground || Prefs.isMaintenance(c)) return
         // House Install More: leave Play (and anything opened from it) in front until the window ends.
-        if (HolPlayPlan.holdKioskReturn(HolDevice.on(c), PlaySetup.isOpen(c))) return
+        if (HolPlayPlan.holdKioskReturn(PlaySetup.houseAllowAll(c))) return
         if (returnWhy != null) return
         returnWhy = why
         returnAttempt = 0
