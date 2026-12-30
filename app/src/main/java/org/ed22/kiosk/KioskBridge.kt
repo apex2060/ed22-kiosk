@@ -322,7 +322,9 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
                     r.fold({ call.ok(it) }, { e -> call.fail(e.message ?: "Sign-in failed") })
                 }
             }
-            "getAuth" -> call.ok(DeviceSync.authInfo().put("policy", DeviceSync.policy(activity)))
+            "getAuth" -> call.ok(DeviceSync.authInfo().put("policy", DeviceSync.policy(activity)).also { auth ->
+                DeviceTitlePlan.forAuth(DeviceSync.isSignedIn(), DeviceSync.deviceTitle(activity))?.let { auth.put("deviceTitle", it) }
+            })
             "signOut" -> {
                 DeviceSync.signOut()
                 call.ok()
