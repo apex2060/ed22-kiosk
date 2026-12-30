@@ -146,9 +146,11 @@ object DnsFilter {
     }
 
     private fun step(why: String, retryHost: Boolean) {
-        val dns = storedDns(app)
+        val stored = storedDns(app)
         val now = System.currentTimeMillis()
         val hol = HolDevice.on(app)
+        // House Install More: lift the web filter for the window without forgetting policy.dns.
+        val dns = if (HolPlayPlan.allowAll(hol, PlaySetup.isOpen(app))) null else stored
         val sid = Prefs.activeStudentId(app)
         val pick = DnsPlan.pick(dns, if (hol) null else sid, now, ZoneId.systemDefault(), hol)
         val before = state(app)
@@ -157,8 +159,8 @@ object DnsFilter {
         // Right after an apply, judge the network as it is now (a later callback updates it).
         if (s.mode == DnsPlan.MODE_HOST) handle(DnsPlan.onHealth(s, health(s.host), now), "network")
         limits(dns, sid)
-        schedule(dns)
-        maybeAlert(dns)
+        schedule(stored)
+        maybeAlert(stored)
     }
 
     /** Saves the step's state, runs its action (and the result of the set call), reports when asked. Returns the final state. */

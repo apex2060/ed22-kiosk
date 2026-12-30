@@ -124,12 +124,18 @@ object KioskPolicy {
         if (!isDeviceOwner(ctx)) return
         safely("lock task packages") {
             // Settings and Play services never get lock task, even if a parent allowed one (EscapeGuard.ALWAYS_BLOCKED).
-            val packages = PlaySetupPlan.lockTaskPackages(
-                (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + AppHide.lockTaskHelpers(ctx) +
-                    EscapeGuard.lockTaskSafe(allowed) +
-                    // Calls (PhonePlan): Telecom and the in-call UI, only while a phone app is allowed.
-                    runCatching { PhoneCalls.lockTaskExtras(ctx, allowed) }.getOrDefault(emptyList())).distinct(),
-                PlaySetup.isOpen(ctx), // only a parent's PIN-gated "Set up Google Play" window adds Play and Google services
+            val playOpen = PlaySetup.isOpen(ctx)
+            val base = (listOf(ctx.packageName) + LOCK_TASK_EXTRAS + AppHide.lockTaskHelpers(ctx) +
+                EscapeGuard.lockTaskSafe(allowed) +
+                // Calls (PhonePlan): Telecom and the in-call UI, only while a phone app is allowed.
+                runCatching { PhoneCalls.lockTaskExtras(ctx, allowed) }.getOrDefault(emptyList())).distinct()
+            // Family window: only Play and Google services. House window: every launchable app, so Install More can use the tablet.
+            val packages = HolPlayPlan.lockTaskPackages(
+                PlaySetupPlan.lockTaskPackages(base, playOpen),
+                HolDevice.on(ctx),
+                playOpen,
+                runCatching { AppHide.launcherPackages(ctx) }.getOrDefault(emptyList()),
+                AppHide.hiddenPackages(ctx),
             )
             dpm(ctx).setLockTaskPackages(admin(ctx), packages.toTypedArray())
         }

@@ -68,9 +68,12 @@ object EscapeGuard {
         waitingOnResult: Boolean,
         ownsScreen: Boolean,
         playSetupOpen: Boolean = false,
+        houseAllowAll: Boolean = false,
     ): Boolean {
         if (!ownsScreen) return false
         if (topPackage.isNullOrEmpty() || topPackage == ownPackage) return false
+        // House Install More leaves every app alone until the window ends.
+        if (houseAllowAll) return false
         // The parent PIN "Set up Google Play" window ([PlaySetupPlan]) lets exactly Play and its sign-in screens stay.
         if (PlaySetupPlan.reclaimExempt(topPackage, playSetupOpen)) return false
         // Settings and Play services are closed even while a picker is open or if a parent allowed them.

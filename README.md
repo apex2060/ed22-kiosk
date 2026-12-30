@@ -148,6 +148,11 @@ through `kiosk.play` or `policy.command` (typically after the page's own parent 
   lock-task list, and the foreign-screen reclaim leaves exactly those three packages alone. Google Play
   opens at once. Use an Ed22 family/kids Google account, not a personal one. A child's ordinary
   `kiosk.apps.launch('com.android.vending')` is unchanged and does not open this window.
+- **House tablets:** the same `playWindow` / `playWindowClose` command lifts the kiosk *before* looking
+  for Play. Hidden apps are shown again, every launchable app is allowed in lock task, the two account
+  restrictions are cleared, and the web filter is paused. Device owner stays. If Play is missing, or the
+  window ends (close command, deadline, return to Little Explorer, reboot), those restrictions are put
+  back. Family tablets keep the narrower window above.
 - **It locks again** when the parent comes back to Little Explorer (Home, Back, or recents — there is no
   on-screen countdown; Home is the Done button), when `kiosk.play.close()` or a close command runs, when
   the deadline is reached (stored on the device, an alarm fires at it, and the watchdog checks once a

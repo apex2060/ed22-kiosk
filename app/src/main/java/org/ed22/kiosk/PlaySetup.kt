@@ -111,14 +111,15 @@ object PlaySetup {
 
     /** Opens or extends the window and starts Google Play. Throws if Play cannot be started; the kiosk stays locked. */
     fun open(ctx: Context, requestedMinutes: Int? = null): JSONObject {
-        val r = openOrError(ctx, requestedMinutes)
+        val r = if (HolDevice.on(ctx)) houseOpenOrError(ctx, requestedMinutes) else openOrError(ctx, requestedMinutes)
         if (!r.ok) throw IllegalStateException(r.why)
         return statusJson(ctx)
     }
 
     /** `policy.command` playWindow / playWindowClose. */
     fun onCommand(ctx: Context, type: String?, minutes: Int?): Result = when (val op = PlaySetupPlan.command(type, minutes)) {
-        is PlaySetupPlan.Command.Open -> openOrError(ctx, op.minutes)
+        is PlaySetupPlan.Command.Open ->
+            if (HolDevice.on(ctx)) houseOpenOrError(ctx, op.minutes) else openOrError(ctx, op.minutes)
         PlaySetupPlan.Command.Close -> {
             close(ctx)
             Result(true, "")
@@ -136,6 +137,36 @@ object PlaySetup {
             Prefs.startPlaySetup(c, PlaySetupPlan.State(PlaySetupPlan.deadline(now, minutes), boot(c)))
             KioskPolicy.apply(c)
             schedule(c, PlaySetupPlan.deadline(now, minutes))
+        }
+        val started = runCatching { c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        if (!started) {
+            close(c, bringKioskBack = false)
+            return Result(false, "Could not open Google Play.")
+        }
+        emit(c)
+        runCatching { DeviceSync.reportStatus(c) }
+        return Result(true, "")
+    }
+
+    /**
+     * House Install More: lift the kiosk first (unhide apps, lock-task allowlist, account restrictions,
+     * web filter), then look for Play. A missing Play Store closes the window again so nothing stays open.
+     */
+    private fun houseOpenOrError(ctx: Context, requestedMinutes: Int?): Result {
+        val c = ctx.applicationContext
+        val minutes = PlaySetupPlan.openMinutes(requestedMinutes)
+        if (KioskPolicy.isDeviceOwner(c)) {
+            val now = System.currentTimeMillis()
+            val until = PlaySetupPlan.deadline(now, minutes)
+            Prefs.startPlaySetup(c, PlaySetupPlan.State(until, boot(c)))
+            KioskPolicy.apply(c)
+            runCatching { DnsFilter.refresh("house play window") }
+            schedule(c, until)
+        }
+        val intent = c.packageManager.getLaunchIntentForPackage(PlaySetupPlan.VENDING)
+        if (intent == null) {
+            if (KioskPolicy.isDeviceOwner(c)) close(c, bringKioskBack = false)
+            return Result(false, "Google Play isn't installed on this tablet.")
         }
         val started = runCatching { c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
         if (!started) {
@@ -167,6 +198,7 @@ object PlaySetup {
         runCatching { cancel(c) }
         if (KioskPolicy.isDeviceOwner(c) && !Prefs.isMaintenance(c)) {
             runCatching { KioskPolicy.apply(c) }
+            if (HolDevice.on(c)) runCatching { DnsFilter.refresh("play window closed") }
             if (bringKioskBack && !MainActivity.inForeground) runCatching { DeviceSync.returnToKiosk(c, "Google Play setup ended") }
         }
         emit(c)
