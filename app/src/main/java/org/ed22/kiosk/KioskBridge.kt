@@ -125,6 +125,8 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     /** kiosk.on('dns', s): the web filter's status changed (s.paused / s.text for parent mode). */
     private val dnsListener: (JSONObject) -> Unit = { s -> emit("dns", s) }
     private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
+    /** Event carries only the login id. The custom token is pulled once with kiosk.hol.takeLogin(). */
+    private val holLoginListener: (String) -> Unit = { loginId -> emit("holLogin", JSONObject().put("loginId", loginId)) }
     private val appInstallListener: (JSONObject) -> Unit = { s -> emit("appInstall", s) }
     private val timeWarnListener: (Int) -> Unit = { left -> emit("deviceTimeWarning", JSONObject().put("minutesLeft", left)) }
     private val quickSettingsListener: (QuickSettingsPlan.Allowed) -> Unit = { a ->
@@ -167,6 +169,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.timeListeners += timeListener
         DnsFilter.listeners += dnsListener
         PlaySetup.listeners += playListener
+        HolLogin.listen(holLoginListener)
         AppInstall.listeners += appInstallListener
         DeviceSync.timeWarnListeners += timeWarnListener
         DeviceSync.quickSettingsListeners += quickSettingsListener
@@ -200,6 +203,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.timeListeners -= timeListener
         DnsFilter.listeners -= dnsListener
         PlaySetup.listeners -= playListener
+        HolLogin.unlisten(holLoginListener)
         AppInstall.listeners -= appInstallListener
         DeviceSync.timeWarnListeners -= timeWarnListener
         DeviceSync.quickSettingsListeners -= quickSettingsListener
@@ -240,6 +244,11 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         // Quick-settings setters: only the top frame of ed22.org/mobile, and only what the parent allowed (view.url follows pushState).
         QuickSettingsPlan.gate(msg.optString("method"), DeviceSync.quickSettings(activity), isMainFrame, view.url)?.let {
             call.fail(it)
+            return
+        }
+        val method = msg.optString("method")
+        if ((method == "holTakeLogin" || method == "holLoginResult") && !HolLoginPlan.bridgeAllowed(isMainFrame, view.url)) {
+            call.fail("not mobile")
             return
         }
         try {
@@ -355,7 +364,17 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             "holSetVisit" -> {
                 val ends = (args.opt("endsAtMs") as? Number)?.toLong() ?: throw IllegalArgumentException("endsAtMs is required")
                 val warn = (args.opt("warnMin") as? Number)?.toInt()
-                call.ok(HolVisit.setVisit(activity, ends, warn))
+                val reserve = args.optString("reserveId").takeIf { it.isNotBlank() && !args.isNull("reserveId") }
+                call.ok(HolVisit.setVisit(activity, ends, warn, reserve))
+            }
+            "holTakeLogin" -> call.ok(HolLogin.takeLogin() ?: JSONObject.NULL)
+            "holLoginResult" -> {
+                HolLogin.loginResult(
+                    args.optString("loginId").takeIf { it.isNotBlank() },
+                    args.optBoolean("ok"),
+                    args.optString("why").takeIf { it.isNotBlank() && !args.isNull("why") },
+                )
+                call.ok(true)
             }
             "holReport" -> call.ok(HolVisit.report(activity, args))
             "deviceTime" -> {

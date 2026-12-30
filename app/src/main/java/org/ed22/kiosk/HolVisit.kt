@@ -40,6 +40,9 @@ object HolVisit {
     private const val KEY_LAST = "last"
     private const val KEY_CURRENT = "current"
     private const val KEY_LOAD_HOME = "loadHome"
+    private const val KEY_RESERVE = "reserveId"
+    private const val KEY_LOGIN = "loginId"
+    @Volatile private var interruptedEnd = false
     private const val CHANNEL = "hol"
     private const val NOTIFY_ID = 22_022
     private const val PI_WARN = 2201
@@ -55,6 +58,21 @@ object HolVisit {
 
     /** A visit is stored and has not been ended yet (the family's local policy is what the tablet enforces). */
     fun visiting(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_VISITOR, false)
+
+    fun reserveId(ctx: Context): String? = prefs(ctx).getString(KEY_RESERVE, null)?.takeIf { it.isNotBlank() }
+
+    fun loginId(ctx: Context): String? = prefs(ctx).getString(KEY_LOGIN, null)?.takeIf { it.isNotBlank() }
+
+    fun rememberReserve(ctx: Context, reserveId: String) {
+        if (reserveId.isBlank()) return
+        prefs(ctx).edit().putString(KEY_RESERVE, reserveId).commit()
+    }
+
+    fun rememberLogin(ctx: Context, loginId: String, reserveId: String?) {
+        val e = prefs(ctx).edit().putString(KEY_LOGIN, loginId)
+        if (!reserveId.isNullOrBlank()) e.putString(KEY_RESERVE, reserveId)
+        e.commit()
+    }
 
     fun storedVisit(ctx: Context): HolPlan.Visit? {
         val p = prefs(ctx)
@@ -93,7 +111,7 @@ object HolVisit {
      * kiosk.hol.setVisit({endsAtMs, warnMin}): store the end, write status.hol (visitor), and arm the safety-net timer.
      * A later endsAtMs replaces the stored one (an extension). If the end has already passed, ends the visit now.
      */
-    fun setVisit(ctx: Context, endsAtMs: Long, warnMin: Int?): JSONObject {
+    fun setVisit(ctx: Context, endsAtMs: Long, warnMin: Int?, reserveId: String? = null): JSONObject {
         if (endsAtMs <= 0L) throw IllegalArgumentException("endsAtMs is required")
         val c = ctx.applicationContext
         val visit = HolPlan.visit(endsAtMs, warnMin)
@@ -107,8 +125,11 @@ object HolVisit {
         val prev = storedVisit(c)?.endsAtMs
         val p = prefs(c)
         val keepWarn = p.getLong(KEY_WARNED_FOR, 0L).takeIf { it == HolPlan.warnAt(visit.endsAtMs, visit.warnMin) } ?: 0L
-        p.edit().putBoolean(KEY_VISITOR, true).putLong(KEY_ENDS, visit.endsAtMs)
-            .putInt(KEY_WARN_MIN, visit.warnMin).putLong(KEY_WARNED_FOR, keepWarn).commit()
+        val ed = p.edit().putBoolean(KEY_VISITOR, true).putLong(KEY_ENDS, visit.endsAtMs)
+            .putInt(KEY_WARN_MIN, visit.warnMin).putLong(KEY_WARNED_FOR, keepWarn)
+        if (!reserveId.isNullOrBlank()) ed.putString(KEY_RESERVE, reserveId)
+        ed.commit()
+        interruptedEnd = false
         writeHol(c, HolPlan.visitingStatus(visit.endsAtMs, p.getString(KEY_STUDENT, null), p.getString(KEY_NAME, null), lastMap(p)))
         // So a local policy already pushed (or about to be) wins over the house doc, regardless of rev.
         DeviceSync.applyPolicyNow()
@@ -144,17 +165,36 @@ object HolVisit {
         }
     }
 
+    /**
+     * A co-parent switch ends the old web session while the new holLogin is still in flight.
+     * That end must not wipe the page or the new `session`.
+     */
+    fun finishInterruptedEnd(ctx: Context) {
+        if (!interruptedEnd) return
+        interruptedEnd = false
+        if (visiting(ctx) || HolLogin.inFlight) return
+        end(ctx, "login failed")
+    }
+
     private fun endNow(ctx: Context, why: String) {
         val was = visiting(ctx)
         val endDetail = explorerState(ctx)
+        val endedReserve = reserveId(ctx)
+        val endedLogin = loginId(ctx)
+        val holdPage = HolLogin.inFlight
         disarmed(ctx)
 
         // 1. WebView state (IndexedDB / Firebase web session, cookies, cache, history), including popups.
-        WebStorage.getInstance().deleteAllData()
-        val cookies = CookieManager.getInstance()
-        cookies.removeAllCookies(null)
-        cookies.flush()
-        MainActivity.current?.wipeWebViews()
+        // An in-flight holLogin owns the page: wiping it would drop the token handoff.
+        if (!holdPage) {
+            WebStorage.getInstance().deleteAllData()
+            val cookies = CookieManager.getInstance()
+            cookies.removeAllCookies(null)
+            cookies.flush()
+            MainActivity.current?.wipeWebViews()
+        } else {
+            interruptedEnd = true
+        }
 
         // 2. The page's kiosk.storage keys for this session.
         NativeStorage.clearKeys(ctx, HolPlan::clearStorageKey)
@@ -167,11 +207,13 @@ object HolVisit {
         // 5. Close an open Android app and bring the kiosk forward, unless a parent pause is in force.
         AppUsage.end(ctx)
         AppUsage.takePausedPkg(ctx)
-        if (!Prefs.isMaintenance(ctx) && !MainActivity.inForeground) DeviceSync.returnToKiosk(ctx, "HOL visit ended")
+        if (!holdPage && !Prefs.isMaintenance(ctx) && !MainActivity.inForeground) DeviceSync.returnToKiosk(ctx, "HOL visit ended")
 
         // 6. Start page (Quick Connect). Do not sign the app out: the house link stays.
-        prefs(ctx).edit().putBoolean(KEY_LOAD_HOME, true).commit()
-        MainActivity.current?.goHome()
+        if (!holdPage) {
+            prefs(ctx).edit().putBoolean(KEY_LOAD_HOME, true).commit()
+            MainActivity.current?.goHome()
+        }
 
         // 8. House doc: cleared visit, no current child.
         val at = System.currentTimeMillis()
@@ -181,7 +223,9 @@ object HolVisit {
         writeEnded(ctx, ended)
 
         // 9. Drop the visitor's local policy so the house doc's policy is in force again.
-        prefs(ctx).edit().putBoolean(KEY_VISITOR, false).remove(KEY_ENDS).remove(KEY_WARN_MIN).remove(KEY_WARNED_FOR).commit()
+        prefs(ctx).edit().putBoolean(KEY_VISITOR, false).remove(KEY_ENDS).remove(KEY_WARN_MIN).remove(KEY_WARNED_FOR)
+            .remove(KEY_RESERVE).remove(KEY_LOGIN).commit()
+        clearSessionIfOwned(ctx, endedLogin, endedReserve)
         DeviceSync.dropLocalPolicy(ctx)
         DeviceSync.applyHolLevels(ctx)
         MainActivity.current?.applyHouseRotation()
@@ -427,6 +471,29 @@ object HolVisit {
         for ((k, v) in hol) {
             if (v == null) fields["status.hol.$k"] = FieldValue.delete()
             else fields["status.hol.$k"] = if (k == "last") v else v
+        }
+    }
+
+    /**
+     * Deletes top-level `session` only when it belongs to the visit that ended.
+     * Separate from the visit-end status write, so a rules rejection cannot drop `visiting: false`.
+     */
+    private fun clearSessionIfOwned(ctx: Context, endedLogin: String?, endedReserve: String?) {
+        if (HolLogin.inFlight) return
+        val ref = HolDevice.explorerRef(ctx) ?: return
+        if (!DeviceSync.isSignedIn()) return
+        val db = FirebaseFirestore.getInstance()
+        db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            val session = snap.get("session") as? Map<*, *>
+            val sessionLogin = session?.get("loginId") as? String
+            val sessionReserve = session?.get("reserveId") as? String
+            if (HolLoginPlan.clearSession(HolLogin.inFlight, endedLogin, endedReserve, sessionLogin, sessionReserve)) {
+                tx.update(ref, "session", FieldValue.delete())
+            }
+            null
+        }.addOnFailureListener { e ->
+            android.util.Log.w("HolVisit", "session clear failed", e)
         }
     }
 

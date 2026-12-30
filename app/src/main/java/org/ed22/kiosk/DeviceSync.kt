@@ -390,7 +390,10 @@ object DeviceSync {
             // Install another app from an https APK (checks, progress and the result: AppInstall / AppInstallPlan).
             AppInstallPlan.TYPE -> AppInstall.onCommand(app, cmd, RemoteCommands.id(cmd)!!)
             // End the visiting family's session; keep the hol-device identity and hol.on.
-            "holLogout" -> HolVisit.end(app, "house")
+            "holLogout" -> onMain { onHolLogout(cmd, fromTopLevel) }
+            "holLogin" -> if (HolLoginPlan.accepts(HolDevice.on(app), fromTopLevel, HolLoginPlan.TYPE)) {
+                onMain { HolLogin.onCommand(app, cmd) }
+            } else Log.i(TAG, "Ignored holLogin (house top-level command only)")
             // The page switches the child (js.remote); woken above if the screen sleeps. The new child's screen time then applies.
             "switchChild" -> Unit
             "setBrightness" -> onMain { applyBrightness(cmd) }
@@ -675,6 +678,44 @@ object DeviceSync {
      * Writes are chained so a later progress update cannot overwrite the final one. Other commands keep
      * [writeRemote] and the `{id, ok, why, at}` shape.
      */
+    /** House holLogin progress and result, including `phase`. Same paths as [writeRemote]. */
+    fun reportHolLoginRemote(remote: Map<String, Any>) {
+        if (!::app.isInitialized) return
+        writeRemote(remote)
+    }
+
+    /**
+     * Scoped house logout. A reserve id that does not match the active visit is ignored.
+     * A reserve id while the active visit has no stored reservation is refused.
+     */
+    private fun onHolLogout(cmd: JSONObject, fromTopLevel: Boolean) {
+        if (HolDevice.on(app) && !fromTopLevel) {
+            Log.i(TAG, "Ignored holLogout (house top-level command only)")
+            return
+        }
+        val reserve = cmd.optString("reserveId").takeIf { it.isNotBlank() && !cmd.isNull("reserveId") }
+        when (HolLoginPlan.logout(reserve, HolVisit.visiting(app), HolVisit.reserveId(app), HolLogin.inFlightReserveId)) {
+            HolLoginPlan.Logout.END -> {
+                if (HolLogin.inFlight) HolLogin.cancelInFlight()
+                HolVisit.end(app, "house")
+                reportRemote(cmd, true, "")
+            }
+            HolLoginPlan.Logout.CANCEL_LOGIN -> {
+                HolLogin.cancelInFlight()
+                if (HolVisit.visiting(app) && HolVisit.reserveId(app) == reserve) HolVisit.end(app, "house")
+                reportRemote(cmd, true, "")
+            }
+            HolLoginPlan.Logout.IGNORE -> {
+                Log.i(TAG, "Ignored holLogout for another reservation")
+                reportRemote(cmd, true, HolLoginPlan.WHY_IGNORED)
+            }
+            HolLoginPlan.Logout.REFUSE -> {
+                Log.i(TAG, "Refused holLogout: active visit has no reserveId")
+                reportRemote(cmd, false, HolLoginPlan.WHY_UNKNOWN)
+            }
+        }
+    }
+
     fun reportCameraRemote(remote: Map<String, Any>) {
         if (!::app.isInitialized) return
         val id = remote["id"] as? String ?: return
@@ -1329,9 +1370,9 @@ object DeviceSync {
     private fun explorerFeaturesField(ctx: Context): Any {
         val granted = CameraPhoto.cameraGranted(ctx)
         val known = lastExplorerFeatures
-        if (known != null) return CameraPhotoPlan.explorerFeatures(known, granted)
-        return if (granted) FieldValue.arrayUnion(DnsPlan.FEATURE, CameraPhotoPlan.FEATURE)
-        else FieldValue.arrayUnion(DnsPlan.FEATURE)
+        if (known != null) return HolLoginPlan.features(CameraPhotoPlan.explorerFeatures(known, granted))
+        return if (granted) FieldValue.arrayUnion(DnsPlan.FEATURE, CameraPhotoPlan.FEATURE, HolLoginPlan.FEATURE)
+        else FieldValue.arrayUnion(DnsPlan.FEATURE, HolLoginPlan.FEATURE)
     }
 
     private val reportSoonRunnable = Runnable { runCatching { reportStatus(app) } }
