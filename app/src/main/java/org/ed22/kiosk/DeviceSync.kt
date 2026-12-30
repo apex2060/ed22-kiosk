@@ -62,6 +62,8 @@ object DeviceSync {
     private const val KEY_LOCAL_POLICY = "localPolicy"
     /** The doc's top-level quickSettings, normalized (QuickSettingsPlan), so /mobile's panel works offline. */
     private const val KEY_QUICK = "quickSettings"
+    /** Raw house `quickSettings` so a missing `rotationLock` stays distinct from the default. */
+    private const val KEY_QUICK_RAW = "quickSettingsRaw"
     /** Last brightness / volume applied from a house `setBrightness` / `setVolume` command. Kept across visit wipes. */
     private const val KEY_HOL_LEVELS = "holLevels"
     private const val KEY_COMMAND = "lastCommandId"
@@ -186,7 +188,7 @@ object DeviceSync {
         auth.signOut()
         // Visit timers are cleared; the parent-menu hol.on flag and group path are in a different file and stay.
         HolVisit.clearLocal(app)
-        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_HOL_LEVELS).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
+        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_QUICK_RAW).remove(KEY_HOL_LEVELS).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
         listenerStatus = "Not signed in"
         applyPolicy()
     }
@@ -256,11 +258,14 @@ object DeviceSync {
                 .apply()
             // /mobile's quick settings panel: the parent's top-level quickSettings; kiosk.on('quickSettings') when it changes.
             val house = HolDevice.on(app)
-            val quick = QuickSettingsPlan.allowed(toJson(snap.get("quickSettings")) as? JSONObject, house)
+            val rawQuick = toJson(snap.get("quickSettings")) as? JSONObject
+            prefs(app).edit().putString(KEY_QUICK_RAW, rawQuick?.toString() ?: "").apply()
+            val quick = QuickSettingsPlan.allowed(rawQuick, house)
             if (quick != quickSettings(app)) {
                 prefs(app).edit().putString(KEY_QUICK, quick.toJson(house).toString()).apply()
                 quickSettingsListeners.toList().forEach { runCatching { it(quick) } }
             }
+            MainActivity.current?.applyHouseRotation()
             // Web filter: policy.dns always comes from the doc (kiosk.policy.set never carries it) and is kept in its own
             // prefs, which sign-out and the HOL visit wipe leave alone. Before applyPolicy, so the browser limits are current.
             DnsFilter.onDocPolicy(app, policy.optJSONObject("dns"))
@@ -725,6 +730,10 @@ object DeviceSync {
     /** The parent's quick settings for /mobile's panel (defaults until the doc has been seen). */
     fun quickSettings(ctx: Context): QuickSettingsPlan.Allowed =
         QuickSettingsPlan.load(prefs(ctx).getString(KEY_QUICK, null), HolDevice.on(ctx))
+
+    /** Last house/family `quickSettings` object as received, or null. */
+    fun rawQuickSettings(ctx: Context): JSONObject? =
+        prefs(ctx).getString(KEY_QUICK_RAW, null)?.takeIf { it.isNotEmpty() }?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     /** Called with the new [quickSettings] when the parent changes them (kiosk.on('quickSettings')). */
     val quickSettingsListeners = mutableSetOf<(QuickSettingsPlan.Allowed) -> Unit>()
