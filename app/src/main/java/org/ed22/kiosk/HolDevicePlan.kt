@@ -68,7 +68,14 @@ object HolDevicePlan {
     /** Top-level fields written to the group explorer doc (no status.*, no screenshot, no tool totals). */
     val EXPLORER_FIELDS = setOf(
         "online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn",
-        "brightness", "volume",
+        "brightness", "volume", "play",
+    )
+
+    /** Same map /me writes as `status.play`. */
+    fun playReport(open: Boolean, deadline: Long?, remainingMs: Long?): Map<String, Any> = mapOf(
+        "open" to open,
+        "deadline" to (deadline ?: 0L),
+        "remainingMs" to (remainingMs ?: 0L),
     )
 
     fun auditDetail(deviceId: String, title: String?, name: String?, current: Any?): Map<String, Any?> = mapOf(

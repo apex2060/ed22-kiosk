@@ -112,7 +112,7 @@ object HolVisit {
         writeHol(c, HolPlan.visitingStatus(visit.endsAtMs, p.getString(KEY_STUDENT, null), p.getString(KEY_NAME, null), lastMap(p)))
         // So a local policy already pushed (or about to be) wins over the house doc, regardless of rev.
         DeviceSync.applyPolicyNow()
-        if (prev == null) DeviceSync.applyHolDefaults(c)
+        if (prev == null) DeviceSync.applyHolLevels(c)
         arm(c)
         if (HolPlan.isExtension(prev, visit.endsAtMs)) {
             KioskLog.add(c, HolPlan.LOG_KIND, "HOL visit extended")
@@ -182,7 +182,7 @@ object HolVisit {
         // 9. Drop the visitor's local policy so the house doc's policy is in force again.
         prefs(ctx).edit().putBoolean(KEY_VISITOR, false).remove(KEY_ENDS).remove(KEY_WARN_MIN).remove(KEY_WARNED_FOR).commit()
         DeviceSync.dropLocalPolicy(ctx)
-        DeviceSync.applyHolDefaults(ctx)
+        DeviceSync.applyHolLevels(ctx)
 
         if (was) {
             KioskLog.add(ctx, HolPlan.LOG_KIND, HolPlan.endLog(why), important = true)

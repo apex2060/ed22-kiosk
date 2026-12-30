@@ -68,7 +68,7 @@ class HolDevicePlanTest {
     @Test
     fun explorerReportFieldsAndAuditUseStudentFacingNamesOnly() {
         assertEquals(
-            setOf("online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn", "brightness", "volume"),
+            setOf("online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn", "brightness", "volume", "play"),
             HolDevicePlan.EXPLORER_FIELDS,
         )
         assertFalse("screenshot" in HolDevicePlan.EXPLORER_FIELDS)

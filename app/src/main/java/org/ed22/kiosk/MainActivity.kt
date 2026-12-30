@@ -223,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
         current = this
-        DeviceSync.applyHolDefaults(this)
+        DeviceSync.applyHolLevels(this)
         ReturnService.start(this)
         DeviceSync.addListener(policyListener)
         DeviceSync.timeListeners += timeListener
