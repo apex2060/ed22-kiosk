@@ -58,7 +58,7 @@ object AppHide {
         val suspendedByUs = prefs.getStringSet(KEY_SUSPENDED, emptySet()).orEmpty().toSet()
         val smsHidden = ctx.getSharedPreferences(SMS_FILE, Context.MODE_PRIVATE)
             .getStringSet(SMS_HIDDEN, emptySet()).orEmpty().toSet()
-        val paused = forcePaused || Prefs.isMaintenance(ctx)
+        val paused = forcePaused || HolPlayPlan.hidePaused(Prefs.isMaintenance(ctx), PlaySetup.houseAllowAll(ctx))
         val allowed = if (paused) emptySet() else DeviceSync.allowedPackages(ctx)
         val helpers = helpers(ctx)
         val keep = AppHidePlan.keep(ctx.packageName, allowed, helpers, PlaySetup.isOpen(ctx))
@@ -116,6 +116,15 @@ object AppHide {
         ctx.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
         true
     }.getOrDefault(false)
+
+    /** Launchable packages, plus ones we hid (hidden apps drop out of the launcher query). */
+    fun launcherPackages(ctx: Context): List<String> {
+        val pm = ctx.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val found = runCatching { pm.queryIntentActivities(launcher, 0) }.getOrDefault(emptyList())
+            .map { it.activityInfo.packageName }
+        return (found + hiddenPackages(ctx)).filter { it.isNotBlank() && it != ctx.packageName }.distinct()
+    }
 
     /** Launchable apps, Share-sheet targets, and packages we already hid. */
     private fun candidates(ctx: Context, hiddenByUs: Set<String>): Set<String> {
