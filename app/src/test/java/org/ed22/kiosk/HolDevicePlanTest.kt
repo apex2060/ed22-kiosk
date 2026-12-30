@@ -68,11 +68,12 @@ class HolDevicePlanTest {
     @Test
     fun explorerReportFieldsAndAuditUseStudentFacingNamesOnly() {
         assertEquals(
-            setOf("online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn"),
+            setOf("online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn", "brightness", "volume", "play"),
             HolDevicePlan.EXPLORER_FIELDS,
         )
         assertFalse("screenshot" in HolDevicePlan.EXPLORER_FIELDS)
         assertFalse("status.screenshot" in HolDevicePlan.EXPLORER_FIELDS)
+        assertFalse("muted" in HolDevicePlan.EXPLORER_FIELDS)
         assertFalse(HolDevicePlan.EXPLORER_FIELDS.any { it.contains("child", ignoreCase = true) })
         val detail = HolDevicePlan.auditDetail(device, "HOL-1", "Ava", mapOf("id" to "t1", "title" to "Math"))
         assertEquals(device, detail["deviceId"])

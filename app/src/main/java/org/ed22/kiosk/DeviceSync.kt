@@ -62,6 +62,8 @@ object DeviceSync {
     private const val KEY_LOCAL_POLICY = "localPolicy"
     /** The doc's top-level quickSettings, normalized (QuickSettingsPlan), so /mobile's panel works offline. */
     private const val KEY_QUICK = "quickSettings"
+    /** Last brightness / volume applied from a house `setBrightness` / `setVolume` command. Kept across visit wipes. */
+    private const val KEY_HOL_LEVELS = "holLevels"
     private const val KEY_COMMAND = "lastCommandId"
     /** Hash of the installedApps last written to the device doc (packages + versionCodes + labels). */
     private const val KEY_APPS_HASH = "installedAppsHash"
@@ -142,7 +144,7 @@ object DeviceSync {
         if (!HolDevicePlan.canSetLocalPolicy(isSignedIn(), HolDevice.on(ctx))) {
             throw IllegalStateException("Not signed in")
         }
-        val local = JSONObject(p.toString()).apply { remove("locked"); remove("command"); remove("hol"); remove("dns") }
+        val local = HolDevicePlan.localPolicy(p, HolDevice.on(ctx))
         prefs(ctx).edit().putString(KEY_LOCAL_POLICY, local.toString()).commit()
         applyPolicy()
         return JSONObject().put("rev", policyRev(ctx)).put("source", policySource(ctx))
@@ -184,7 +186,7 @@ object DeviceSync {
         auth.signOut()
         // Visit timers are cleared; the parent-menu hol.on flag and group path are in a different file and stay.
         HolVisit.clearLocal(app)
-        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
+        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_HOL_LEVELS).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
         listenerStatus = "Not signed in"
         applyPolicy()
     }
@@ -253,9 +255,10 @@ object DeviceSync {
                 .putString(KEY_TITLE, DeviceTitlePlan.clean(snap.get("title")))
                 .apply()
             // /mobile's quick settings panel: the parent's top-level quickSettings; kiosk.on('quickSettings') when it changes.
-            val quick = QuickSettingsPlan.allowed(toJson(snap.get("quickSettings")) as? JSONObject)
+            val house = HolDevice.on(app)
+            val quick = QuickSettingsPlan.allowed(toJson(snap.get("quickSettings")) as? JSONObject, house)
             if (quick != quickSettings(app)) {
-                prefs(app).edit().putString(KEY_QUICK, quick.toJson().toString()).apply()
+                prefs(app).edit().putString(KEY_QUICK, quick.toJson(house).toString()).apply()
                 quickSettingsListeners.toList().forEach { runCatching { it(quick) } }
             }
             // Web filter: policy.dns always comes from the doc (kiosk.policy.set never carries it) and is kept in its own
@@ -271,6 +274,36 @@ object DeviceSync {
             applyPolicy()
             runCommand(policy.optJSONObject("command"))
         }
+    }
+
+    private fun holLevels(ctx: Context) = HolLevelsPlan.load(prefs(ctx).getString(KEY_HOL_LEVELS, null))
+
+    private fun saveHolLevels(ctx: Context, levels: HolLevelsPlan.Levels) {
+        prefs(ctx).edit().putString(KEY_HOL_LEVELS, levels.toJson().toString()).apply()
+    }
+
+    /** Remember a level applied from a house command. /mobile and hardware changes do not call this. */
+    private fun rememberHolBrightness(level: Double) {
+        if (!HolDevice.on(app)) return
+        saveHolLevels(app, holLevels(app).withBrightness(level))
+    }
+
+    private fun rememberHolVolume(level: Double) {
+        if (!HolDevice.on(app)) return
+        saveHolLevels(app, holLevels(app).withVolume(level))
+    }
+
+    /**
+     * Re-apply remembered house brightness / volume. No-op on family tablets or when nothing is saved.
+     * Does not update the remembered values.
+     */
+    fun applyHolLevels(ctx: Context = app) {
+        if (!HolDevice.on(ctx)) return
+        val d = holLevels(ctx)
+        if (!d.any) return
+        d.brightness?.let { DeviceControls.setBrightness(it) }
+        d.volume?.let { DeviceControls.setVolume(ctx, RemoteControl.VolumeChange(it, muted = null)) }
+        reportSoon()
     }
 
     private var reportedPolicy: String? = null
@@ -538,6 +571,7 @@ object DeviceSync {
             reportRemote(cmd, false, RemoteControl.WHY_KIOSK)
             return
         }
+        rememberHolBrightness(applied)
         reportRemote(cmd, true, "")
         reportStatus(app)
     }
@@ -549,7 +583,8 @@ object DeviceSync {
             reportRemote(cmd, false, RemoteControl.WHY_VOLUME)
             return
         }
-        DeviceControls.setVolume(app, change)
+        val applied = DeviceControls.setVolume(app, change)
+        change.level?.let { rememberHolVolume(applied.first) }
         reportRemote(cmd, true, "")
         reportStatus(app)
     }
@@ -580,11 +615,8 @@ object DeviceSync {
     /** Ring my device: reports status.remote {id, ok, why, at} (the shape /mobile's js.remote.report writes) and logs it. */
     private fun ring(why: String?, cmd: JSONObject) {
         val id = RemoteCommands.id(cmd) ?: return
-        val docId = deviceDocId(app) ?: return
         if (cmd.optString("type") == "ring") KioskLog.add(app, "ring", if (why == null) "Ringing (parent's Ring my device)" else "Ring failed: $why")
-        if (auth.currentUser == null) return
-        doc(docId).update("status.remote", RingPlan.remote(id, why == null, why ?: "", System.currentTimeMillis()))
-            .addOnFailureListener { e -> Log.w(TAG, "status.remote update failed", e) }
+        writeRemote(RingPlan.remote(id, why == null, why ?: "", System.currentTimeMillis()))
     }
 
     /** The default network has internet (not necessarily validated: Firestore may still reach the server). */
@@ -599,10 +631,21 @@ object DeviceSync {
     }
 
     private fun reportRemoteId(id: String, ok: Boolean, why: String) {
+        writeRemote(RingPlan.remote(id, ok, why, System.currentTimeMillis()))
+    }
+
+    /**
+     * Family: `status.remote`. House: the same map at top-level `remote` (hol3) and still `status.remote`
+     * (existing house builds already write that path on the explorer doc).
+     */
+    private fun writeRemote(remote: Map<String, Any>) {
         if (!::app.isInitialized) return
         val docId = deviceDocId(app) ?: return
         if (auth.currentUser == null) return
-        doc(docId).update("status.remote", RingPlan.remote(id, ok, why, System.currentTimeMillis()))
+        val fields = HashMap<String, Any>()
+        fields["status.remote"] = remote
+        if (HolDevice.on(app) && HolDevice.explorerRef(app) != null) fields["remote"] = remote
+        doc(docId).update(fields)
             .addOnFailureListener { e -> Log.w(TAG, "status.remote update failed", e) }
     }
 
@@ -680,7 +723,8 @@ object DeviceSync {
     }
 
     /** The parent's quick settings for /mobile's panel (defaults until the doc has been seen). */
-    fun quickSettings(ctx: Context): QuickSettingsPlan.Allowed = QuickSettingsPlan.load(prefs(ctx).getString(KEY_QUICK, null))
+    fun quickSettings(ctx: Context): QuickSettingsPlan.Allowed =
+        QuickSettingsPlan.load(prefs(ctx).getString(KEY_QUICK, null), HolDevice.on(ctx))
 
     /** Called with the new [quickSettings] when the parent changes them (kiosk.on('quickSettings')). */
     val quickSettingsListeners = mutableSetOf<(QuickSettingsPlan.Allowed) -> Unit>()
@@ -1174,7 +1218,8 @@ object DeviceSync {
 
     /**
      * Group explorer doc: top-level online / appVersion / battery / visiting / name / current /
-     * activeStudentId / last / updatedOn only. No screenshot, no tool-usage totals, no personal status.*.
+     * activeStudentId / last / brightness / volume / play / updatedOn. No mute, no screenshot, no
+     * tool-usage totals. /me family tablets keep brightness / volume / play under status.*.
      */
     private fun reportExplorer(ctx: Context): com.google.android.gms.tasks.Task<Void>? {
         val ref = HolDevice.explorerRef(ctx) ?: return null
@@ -1191,6 +1236,12 @@ object DeviceSync {
         fields["last"] = hol.last ?: FieldValue.delete()
         fields["dns"] = DnsFilter.statusMap(ctx)
         fields["features"] = FieldValue.arrayUnion(DnsPlan.FEATURE)
+        // Same names /me reads under status.*; house docs keep live levels at the top level (like battery).
+        val levels = DeviceControls.status(ctx)
+        fields["brightness"] = levels.getValue("brightness")
+        fields["volume"] = levels.getValue("volume")
+        val play = PlaySetup.status(ctx)
+        fields["play"] = HolDevicePlan.playReport(play.open, play.deadline, play.remainingMs)
         fields["updatedOn"] = FieldValue.serverTimestamp()
         return ref.update(fields)
             .addOnFailureListener { e -> Log.w(TAG, "explorer status update failed", e) }

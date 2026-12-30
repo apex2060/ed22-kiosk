@@ -35,6 +35,28 @@ class QuickSettingsTest {
         assertEquals(setOf("brightness", "volume", "wifi", "switchAccounts", "studentIds"), j.keySet())
         // The cached copy (prefs) reads back the same.
         assertEquals(a, QuickSettingsPlan.load(j.toString()))
+        // Family parse ignores house-only keys, so a family doc that happens to carry them does not change allowed.
+        val familyIgnores = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "little").put("rotationLock", false))
+        assertEquals(QuickSettingsPlan.Allowed(), familyIgnores)
+        assertEquals(setOf("brightness", "volume", "wifi", "switchAccounts", "studentIds"), familyIgnores.toJson().keySet())
+    }
+
+    @Test
+    fun houseDefaultViewAndRotationLockStayInsideAllowed() {
+        val onlyHouse = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "little").put("rotationLock", false), house = true)
+        assertEquals("little", onlyHouse.defaultView); assertFalse(onlyHouse.rotationLock)
+        assertTrue(onlyHouse.brightness); assertTrue(onlyHouse.volume)
+        assertFalse(onlyHouse.switchAccounts); assertEquals(emptyList<String>(), onlyHouse.studentIds)
+        val bad = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "huge").put("rotationLock", "no"), house = true)
+        assertEquals("auto", bad.defaultView); assertTrue(bad.rotationLock)
+        val big = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "big").put("brightness", false), house = true)
+        assertEquals("big", big.defaultView); assertFalse(big.brightness); assertTrue(big.rotationLock)
+        val j = onlyHouse.toJson(house = true)
+        assertEquals(setOf("brightness", "volume", "wifi", "switchAccounts", "studentIds", "defaultView", "rotationLock"), j.keySet())
+        assertEquals("little", j.getString("defaultView")); assertFalse(j.getBoolean("rotationLock"))
+        assertEquals(onlyHouse, QuickSettingsPlan.load(j.toString(), house = true))
+        // Family serialization of the same object still omits the house keys.
+        assertEquals(setOf("brightness", "volume", "wifi", "switchAccounts", "studentIds"), onlyHouse.toJson().keySet())
     }
 
     @Test

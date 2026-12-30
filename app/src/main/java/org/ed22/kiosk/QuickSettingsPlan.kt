@@ -16,36 +16,54 @@ object QuickSettingsPlan {
     const val BRIGHTNESS_MIN = 0.05
     const val BRIGHTNESS_STEP = 0.05
 
+    /** Valid `quickSettings.defaultView` values; anything else keeps [DEFAULT_VIEW]. */
+    val DEFAULT_VIEWS = setOf("auto", "little", "big")
+    const val DEFAULT_VIEW = "auto"
+
     /** The parent's setting; Wi-Fi is never allowed on a tablet (the bridge cannot scan or join). Missing keys = defaults. */
     data class Allowed(
         val brightness: Boolean = true,
         val volume: Boolean = true,
         val switchAccounts: Boolean = false,
         val studentIds: List<String> = emptyList(),
+        val defaultView: String = DEFAULT_VIEW,
+        val rotationLock: Boolean = true,
     ) {
-        fun toJson(): JSONObject = JSONObject()
+        /** Family tablets keep the original keys. House tablets also carry [defaultView] and [rotationLock] for /mobile. */
+        fun toJson(house: Boolean = false): JSONObject = JSONObject()
             .put("brightness", brightness)
             .put("volume", volume)
             .put("wifi", false)
             .put("switchAccounts", switchAccounts)
             .put("studentIds", JSONArray(studentIds))
+            .also { o ->
+                if (house) o.put("defaultView", defaultView).put("rotationLock", rotationLock)
+            }
     }
 
-    /** The doc's `quickSettings` (or the cached copy) as [Allowed]; anything that is not a boolean / string id keeps its default. */
-    fun allowed(raw: JSONObject?): Allowed {
+    /**
+     * The doc's `quickSettings` (or the cached copy) as [Allowed]; anything that is not a boolean / string id keeps its default.
+     * [house]: also read `defaultView` and `rotationLock` (HOL explorer doc). Family tablets ignore those keys.
+     */
+    fun allowed(raw: JSONObject?, house: Boolean = false): Allowed {
         val d = Allowed()
         if (raw == null) return d
         fun flag(key: String, default: Boolean) = raw.opt(key) as? Boolean ?: default
         val ids = raw.optJSONArray("studentIds")
+        val view = if (!house) d.defaultView
+            else (raw.opt("defaultView") as? String)?.takeIf { it in DEFAULT_VIEWS } ?: d.defaultView
         return Allowed(
             brightness = flag("brightness", d.brightness),
             volume = flag("volume", d.volume),
             switchAccounts = flag("switchAccounts", d.switchAccounts),
             studentIds = if (ids == null) d.studentIds else (0 until ids.length()).mapNotNull { (ids.opt(it) as? String)?.takeIf(String::isNotBlank) },
+            defaultView = view,
+            rotationLock = if (!house) d.rotationLock else flag("rotationLock", d.rotationLock),
         )
     }
 
-    fun load(saved: String?): Allowed = allowed(saved?.let { runCatching { JSONObject(it) }.getOrNull() })
+    fun load(saved: String?, house: Boolean = false): Allowed =
+        allowed(saved?.let { runCatching { JSONObject(it) }.getOrNull() }, house)
 
     /** Page methods that change something, and the allowed flag each needs (wifi.list / wifi.connect reject in kiosk.js). */
     private val SETTERS: Map<String, (Allowed) -> Boolean> = mapOf(

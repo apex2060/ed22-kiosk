@@ -127,7 +127,9 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private val playListener: (JSONObject) -> Unit = { s -> emit("play", s) }
     private val appInstallListener: (JSONObject) -> Unit = { s -> emit("appInstall", s) }
     private val timeWarnListener: (Int) -> Unit = { left -> emit("deviceTimeWarning", JSONObject().put("minutesLeft", left)) }
-    private val quickSettingsListener: (QuickSettingsPlan.Allowed) -> Unit = { a -> emit("quickSettings", a.toJson()) }
+    private val quickSettingsListener: (QuickSettingsPlan.Allowed) -> Unit = { a ->
+        emit("quickSettings", a.toJson(HolDevice.on(activity)))
+    }
 
     private inner class Call(val id: Int, val proxy: JavaScriptReplyProxy) {
         fun ok(result: Any? = true) =
@@ -522,7 +524,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private fun quickSettings(): JSONObject {
         val network = DeviceInfo.network(activity)
         return JSONObject()
-            .put("allowed", DeviceSync.quickSettings(activity).toJson())
+            .put("allowed", DeviceSync.quickSettings(activity).toJson(HolDevice.on(activity)))
             .put("brightness", brightness())
             .put("volume", volume())
             .put("wifi", DeviceInfo.wifi(activity))

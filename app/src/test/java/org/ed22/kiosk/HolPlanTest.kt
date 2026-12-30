@@ -38,6 +38,7 @@ class HolPlanTest {
         assertEquals("c1", p.getJSONObject("command").getString("id"))
         assertEquals("holLogout", p.getJSONObject("command").getString("type"))
         assertEquals(true, p.getJSONObject("hol").getBoolean("on"))
+        assertFalse(p.has("tools"))
         // No visit: house doc wins (newer or tied rev).
         assertEquals("doc", Rules.pickPolicy(house, family, visit = false).second)
         assertEquals("house", Rules.pickPolicy(house, family, false).first.getJSONArray("allowedApps").getJSONObject(0).getString("package"))
