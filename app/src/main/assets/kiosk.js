@@ -188,7 +188,9 @@
     hol: {
       end: function (opts) { return call('holEnd', opts || {}); },
       setVisit: function (opts) { return call('holSetVisit', opts || {}); },
-      report: function (opts) { return call('holReport', opts || {}); }
+      report: function (opts) { return call('holReport', opts || {}); },
+      takeLogin: function () { return call('holTakeLogin', {}); },
+      loginResult: function (loginId, ok, why) { return call('holLoginResult', { loginId: loginId, ok: !!ok, why: why == null ? null : String(why) }); }
     },
 
     // Temporary Google Play setup window (sign-in + installs). Default 15 minutes, max 60.

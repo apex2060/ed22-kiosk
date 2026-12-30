@@ -100,7 +100,7 @@ object CameraPhoto {
             return
         }
         val why = CameraPhotoPlan.refuseStart(
-            visiting = HolVisit.visiting(c),
+            visiting = HolVisit.visiting(c) || HolLogin.inFlight,
             child = childNow(c),
             busy = CameraPhotoPlan.busy(inProgress, PlaySetup.isOpen(c), Prefs.isMaintenance(c)),
             rateOk = CameraPhotoPlan.rateOk(rateTimes(c), now),
@@ -435,7 +435,7 @@ object CameraPhoto {
     private fun maybeCancel() {
         val ctx = app ?: return
         if (!inProgress) return
-        if (CameraPhotoPlan.cancelWhy(HolVisit.visiting(ctx), childNow(ctx)) != null) cancelled.set(true)
+        if (CameraPhotoPlan.cancelWhy(HolVisit.visiting(ctx) || HolLogin.inFlight, childNow(ctx)) != null) cancelled.set(true)
         if (PlaySetup.isOpen(ctx) || Prefs.isMaintenance(ctx)) cancelled.set(true)
     }
 

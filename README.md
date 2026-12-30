@@ -264,6 +264,16 @@ not a personal `/me` account. Visitors use Quick Connect. The house sees the chi
 they have open, not screenshots. Ending a visit wipes the visitor's web session and reloads Quick
 Connect; it does not sign the tablet out of the house or clear the Parent Menu toggle.
 
+### Parent-phone sign-in
+
+A house tablet lists `'holLogin'` on the explorer doc's top-level `features`. Family tablets ignore `holLogin`.
+The command is top-level only: `{id, type: 'holLogin', loginId, at}`. The custom token is not in the command.
+The tablet claims it with its hol-device token, keeps it in memory, and emits `kiosk.on('holLogin', {loginId})` with no token.
+Only the top frame of `/mobile` may call `kiosk.hol.takeLogin()` (once) or `kiosk.hol.loginResult(loginId, ok, why)`.
+An untaken token expires after 30 seconds. If `/mobile` takes it and never answers, the login fails after 20 seconds.
+`kiosk.hol.setVisit` accepts `reserveId`. A `holLogout` is ignored only when both reserve ids exist and differ. If either id is missing, logout ends the current visit. A logout with no `reserveId` still ends the current visit. An ignored scoped logout is not passed to the page as `policy.command`.
+Visit end deletes top-level `session` only when that session belongs to the visit that ended, and not while a login is in flight.
+
 ### Remote camera photo
 
 A house manager can ask an idle house tablet for **one** still photo. Family tablets ignore this.
