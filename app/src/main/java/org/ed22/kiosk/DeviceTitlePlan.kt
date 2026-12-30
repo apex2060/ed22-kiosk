@@ -39,6 +39,10 @@ object DeviceTitlePlan {
 
     fun nameVisible(title: String): Boolean = title.isNotEmpty()
 
+    /** `getAuth.deviceTitle`: the cached name when signed in and non-blank, else omitted. */
+    fun forAuth(signedIn: Boolean, title: String): String? =
+        title.takeIf { signedIn && it.isNotBlank() }
+
     /** Cover column, top to bottom. The name is first when present; otherwise the clock is first. */
     fun columnOrder(title: String): List<String> = buildList {
         if (nameVisible(title)) add("name")

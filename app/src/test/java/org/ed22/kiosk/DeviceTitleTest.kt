@@ -47,6 +47,13 @@ class DeviceTitleTest {
         assertEquals("", cache.deviceTitle())
     }
 
+    @Test fun getAuthOmitsABlankOrSignedOutTitle() {
+        assertEquals("Kitchen tablet", DeviceTitlePlan.forAuth(true, "Kitchen tablet"))
+        assertEquals(null, DeviceTitlePlan.forAuth(true, ""))
+        assertEquals(null, DeviceTitlePlan.forAuth(true, "   "))
+        assertEquals(null, DeviceTitlePlan.forAuth(false, "Kitchen tablet"))
+    }
+
     @Test fun coverPutsANonEmptyTitleAboveTheClockAndHidesABlankOne() {
         assertEquals(22f, DeviceTitlePlan.TEXT_SP)
         assertEquals(12, DeviceTitlePlan.CLOCK_TOP_DP)
