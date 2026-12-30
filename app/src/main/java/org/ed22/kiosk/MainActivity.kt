@@ -312,6 +312,7 @@ class MainActivity : AppCompatActivity() {
         handlePause(null, resumeOnly = true).let { (e, had) -> if (e == ParentPause.Entry.END && had) KioskPolicy.apply(this) }
         PlaySetup.onKioskInFront(this) // back from the parent's Google Play setup: lock again
         RingDevice.attach()
+        CameraPhoto.attach()
         AppUsage.end(this)
         if (!::webView.isInitialized) return
         inForeground = true

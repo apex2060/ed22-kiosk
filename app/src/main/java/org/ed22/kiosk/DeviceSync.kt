@@ -86,6 +86,12 @@ object DeviceSync {
     private var registration: ListenerRegistration? = null
     private val listeners = mutableSetOf<(JSONObject) -> Unit>()
     private var lastAllowed: Set<String>? = null
+    /** Last house explorer `features` list, so cameraPhoto can be removed when CAMERA is lost. */
+    private var lastExplorerFeatures: List<String>? = null
+    /** Last house explorer `activeStudentId` (blank = none). */
+    private var lastExplorerStudentId: String? = null
+    private var cameraRemoteWrite: com.google.android.gms.tasks.Task<Void>? = null
+    private var cameraRemoteFinalId: String? = null
 
     /** Shown in the parent menu. */
     var listenerStatus = "Not signed in"
@@ -250,10 +256,16 @@ object DeviceSync {
                 (if (snap.metadata.isFromCache) ", from cache)" else ")")
             val policy = (toJson(snap.get("policy")) as? JSONObject) ?: JSONObject()
             // Group explorer docs write command at the top level; personal docs keep it under policy.command.
-            (toJson(snap.get("command")) as? JSONObject)?.let { policy.put("command", it) }
+            val topCommand = toJson(snap.get("command")) as? JSONObject
+            val fromTopLevel = topCommand != null
+            topCommand?.let { policy.put("command", it) }
+            lastExplorerFeatures = (snap.get("features") as? List<*>)?.mapNotNull { it as? String }
+            lastExplorerStudentId = Rules.docActiveStudentId(snap.get("activeStudentId")).ifEmpty { null }
+            CameraPhoto.setExplorerStudentId(lastExplorerStudentId)
             // Title before applyPolicy so a rename while the cover is up refreshes through the policy listener.
+            // The signed camera PUT URL is never cached or sent to the page.
             prefs(app).edit()
-                .putString(KEY_POLICY, policy.toString())
+                .putString(KEY_POLICY, CameraPhotoPlan.stripPutFromPolicy(policy).toString())
                 .putString(KEY_TITLE, DeviceTitlePlan.clean(snap.get("title")))
                 .apply()
             // /mobile's quick settings panel: the parent's top-level quickSettings; kiosk.on('quickSettings') when it changes.
@@ -277,7 +289,7 @@ object DeviceSync {
             }
             // Policy first, so an openApp in the same snapshot sees the new allowedApps (the other commands don't read it).
             applyPolicy()
-            runCommand(policy.optJSONObject("command"))
+            runCommand(policy.optJSONObject("command"), fromTopLevel)
         }
     }
 
@@ -329,7 +341,7 @@ object DeviceSync {
     // --- commands ---
 
     /** Runs policy.command once per id (see [RemoteCommands.decide]). Call after [applyPolicy]. */
-    private fun runCommand(cmd: JSONObject?) {
+    private fun runCommand(cmd: JSONObject?, fromTopLevel: Boolean = false) {
         val p = prefs(app)
         val d = RemoteCommands.decide(
             cmd, p.getString(KEY_COMMAND, null), System.currentTimeMillis(),
@@ -399,6 +411,10 @@ object DeviceSync {
             Web22Plan.STREAM_CMD -> Thread { handleWeb22Stream(cmd) }.start()
             // On-demand 22 Web flagged audit image stream over atfiliate-realtime (zero Firestore image writes).
             Web22Plan.AUDIT_CMD -> Thread { handleWeb22Audit(cmd) }.start()
+            // House explorer top-level cameraPhoto only. Family devices and policy.command ignore it.
+            CameraPhotoPlan.TYPE -> if (CameraPhotoPlan.accepts(HolDevice.on(app), fromTopLevel, CameraPhotoPlan.TYPE)) {
+                onMain { CameraPhoto.onCommand(app, cmd) }
+            } else Log.i(TAG, "Ignored cameraPhoto (house top-level command only)")
             else -> Log.w(TAG, "Unknown command type: ${cmd.optString("type")}")
         }
     }
@@ -654,6 +670,31 @@ object DeviceSync {
             .addOnFailureListener { e -> Log.w(TAG, "status.remote update failed", e) }
     }
 
+    /**
+     * House cameraPhoto result: `{id, ok, why, at, camera, phase}` on top-level `remote` and `status.remote`.
+     * Writes are chained so a later progress update cannot overwrite the final one. Other commands keep
+     * [writeRemote] and the `{id, ok, why, at}` shape.
+     */
+    fun reportCameraRemote(remote: Map<String, Any>) {
+        if (!::app.isInitialized) return
+        val id = remote["id"] as? String ?: return
+        val phase = remote["phase"] as? String ?: ""
+        if (phase != CameraPhotoPlan.PHASE_DONE && cameraRemoteFinalId == id) return
+        if (phase == CameraPhotoPlan.PHASE_DONE) cameraRemoteFinalId = id
+        val docId = deviceDocId(app) ?: return
+        if (auth.currentUser == null) return
+        val fields = HashMap<String, Any>()
+        fields["status.remote"] = remote
+        if (HolDevice.on(app) && HolDevice.explorerRef(app) != null) fields["remote"] = remote
+        val run = {
+            doc(docId).update(fields)
+                .addOnFailureListener { e -> Log.w(TAG, "camera remote update failed", e) }
+        }
+        val prev = cameraRemoteWrite
+        cameraRemoteWrite = if (prev == null) run()
+        else prev.continueWithTask { run() }
+    }
+
     fun openKiosk(ctx: Context) = openKiosk(ctx, Reclaim.Method.REORDER)
 
     /** One try at bringing the kiosk activity to the front (see [Reclaim.method]); never throws. */
@@ -848,6 +889,7 @@ object DeviceSync {
         runCatching { SharedTime.sync(ctx) } // the new child's other devices
         refreshToolFlags(ctx, force = true)
         DnsFilter.refresh("active child")
+        CameraPhoto.onVisitOrChildChanged()
     }
 
     /**
@@ -1246,7 +1288,7 @@ object DeviceSync {
         fields["activeStudentId"] = hol.studentId ?: FieldValue.delete()
         fields["last"] = hol.last ?: FieldValue.delete()
         fields["dns"] = DnsFilter.statusMap(ctx)
-        fields["features"] = FieldValue.arrayUnion(DnsPlan.FEATURE)
+        fields["features"] = explorerFeaturesField(ctx)
         // Same names /me reads under status.*; house docs keep live levels at the top level (like battery).
         val levels = DeviceControls.status(ctx)
         fields["brightness"] = levels.getValue("brightness")
@@ -1255,6 +1297,11 @@ object DeviceSync {
         fields["play"] = HolDevicePlan.playReport(play.open, play.deadline, play.remainingMs)
         fields["updatedOn"] = FieldValue.serverTimestamp()
         return ref.update(fields)
+            .addOnSuccessListener {
+                if (!CameraPhoto.cameraGranted(ctx) && lastExplorerFeatures == null) {
+                    ref.update("features", FieldValue.arrayRemove(CameraPhotoPlan.FEATURE))
+                }
+            }
             .addOnFailureListener { e -> Log.w(TAG, "explorer status update failed", e) }
     }
 
@@ -1266,13 +1313,25 @@ object DeviceSync {
         if (auth.currentUser == null) return
         if (HolDevice.on(ctx)) {
             val ref = HolDevice.explorerRef(ctx) ?: return
-            ref.update(mapOf("dns" to dns, "features" to FieldValue.arrayUnion(DnsPlan.FEATURE)))
+            ref.update(mapOf("dns" to dns, "features" to explorerFeaturesField(ctx)))
                 .addOnFailureListener { e -> Log.w(TAG, "explorer dns update failed", e) }
             return
         }
         val id = deviceDocId(ctx) ?: return
         val ref = deviceRef(ctx) ?: return
         ref.update("status.dns", dns).addOnFailureListener { e -> Log.w(TAG, "status.dns update failed (${id.take(4)}…)", e) }
+    }
+
+    /**
+     * House `features`: full list when the last snapshot is known, so `cameraPhoto` can leave when
+     * CAMERA is lost. Before the first snapshot, arrayUnion dns (and cameraPhoto when granted).
+     */
+    private fun explorerFeaturesField(ctx: Context): Any {
+        val granted = CameraPhoto.cameraGranted(ctx)
+        val known = lastExplorerFeatures
+        if (known != null) return CameraPhotoPlan.explorerFeatures(known, granted)
+        return if (granted) FieldValue.arrayUnion(DnsPlan.FEATURE, CameraPhotoPlan.FEATURE)
+        else FieldValue.arrayUnion(DnsPlan.FEATURE)
     }
 
     private val reportSoonRunnable = Runnable { runCatching { reportStatus(app) } }

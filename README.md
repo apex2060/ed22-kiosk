@@ -264,6 +264,41 @@ not a personal `/me` account. Visitors use Quick Connect. The house sees the chi
 they have open, not screenshots. Ending a visit wipes the visitor's web session and reloads Quick
 Connect; it does not sign the tablet out of the house or clear the Parent Menu toggle.
 
+### Remote camera photo
+
+A house manager can ask an idle house tablet for **one** still photo. Family tablets ignore this.
+The command is the explorer doc's top-level `command` (not `policy.command`, and not the page bridge):
+
+```js
+{id: '<epoch ms>', type: 'cameraPhoto', camera: 'front'|'back', put: '<signed PUT URL>', putExpiresAt: <epoch ms>}
+```
+
+- Listed as `'cameraPhoto'` on the house doc's top-level `features` only while Android CAMERA is granted.
+  As device owner the kiosk already grants CAMERA silently (`KioskPolicy.AUTO_GRANT`). If permission is
+  later lost, `cameraPhoto` is removed from `features` (the list is rewritten, not `arrayUnion`'d).
+- `id` must be epoch ms, at most 60 seconds old, and not far in the future; `putExpiresAt` must still
+  be in the future. Otherwise `remote.why` is `stale`. Each `id` runs once.
+- `put` must be `https://storage.googleapis.com/homeschool-express-tvphotos/holSnap/{serviceId}/<epoch ms>-<24 hex>.jpg`
+  with a query string (V4 signed URL). Other hosts, ports, userinfo and redirects are refused (`url`)
+  before the notice is shown.
+- Refused while a visit is active (`visiting`) or a child is signed in (`child`: stored visit student,
+  `Prefs.activeStudentId`, or explorer `activeStudentId`). Also `busy` if a capture is already running
+  or a Play window / parent pause is open. If a visit or child starts before the upload finishes, the
+  capture is cancelled, the camera is released, nothing is uploaded, and `why` is `cancelled`.
+- The screen wakes, the kiosk comes forward, and a full-screen notice ("The house is taking a picture
+  with the front camera") counts down 3, 2, 1. Capture does not start unless that notice is actually
+  on screen, and it stays up until the camera is released. About 6 captures per 10 minutes is the
+  on-device backstop (`rate`).
+- One upright JPEG, longest side ≤ 1600 px, quality ~80, 1 KB–5 MB, no location metadata. HTTP PUT
+  with `Content-Type: image/jpeg`; only status 200 is success. The image stays in memory. Errors:
+  `no camera`, `busy`, `permission`, `upload`, `notice`.
+- Result `{id, ok, why, at, camera, phase}` is written to top-level `remote` and `status.remote`.
+  Progress may use `ok: true` with `phase` `notice` or `uploading`. Success is only after the upload:
+  `ok: true`, `phase: 'done'`, `why: ''`. A later progress write cannot overwrite the final one.
+  Other commands still report `{id, ok, why, at}`.
+- The signed URL is never logged and is stripped from the cached policy / `kiosk.on('policy')` /
+  `kiosk.policy.get()`.
+
 ## Navigation
 
 Navigation is the **system navigation bar**; Little Explorer draws no buttons of its own. As device
