@@ -86,6 +86,10 @@ object DeviceSync {
     private var registration: ListenerRegistration? = null
     private val listeners = mutableSetOf<(JSONObject) -> Unit>()
     private var lastAllowed: Set<String>? = null
+    @Volatile private var lastSessionReserveId: String? = null
+
+    fun sessionReserveId(): String? = lastSessionReserveId
+
     /** Last house explorer `features` list, so cameraPhoto can be removed when CAMERA is lost. */
     private var lastExplorerFeatures: List<String>? = null
     /** Last house explorer `activeStudentId` (blank = none). */
@@ -262,10 +266,15 @@ object DeviceSync {
             lastExplorerFeatures = (snap.get("features") as? List<*>)?.mapNotNull { it as? String }
             lastExplorerStudentId = Rules.docActiveStudentId(snap.get("activeStudentId")).ifEmpty { null }
             CameraPhoto.setExplorerStudentId(lastExplorerStudentId)
+            val session = toJson(snap.get("session")) as? JSONObject
+            lastSessionReserveId = session?.optString("reserveId")?.takeIf { it.isNotBlank() }
             // Title before applyPolicy so a rename while the cover is up refreshes through the policy listener.
             // The signed camera PUT URL is never cached or sent to the page.
+            val pagePolicy = if (HolLoginPlan.hideLogoutFromPage(policy.optJSONObject("command"), HolVisit.visiting(app), HolVisit.reserveId(app), HolLogin.inFlightReserveId ?: lastSessionReserveId)) {
+                JSONObject(policy.toString()).apply { remove("command") }
+            } else policy
             prefs(app).edit()
-                .putString(KEY_POLICY, CameraPhotoPlan.stripPutFromPolicy(policy).toString())
+                .putString(KEY_POLICY, CameraPhotoPlan.stripPutFromPolicy(pagePolicy).toString())
                 .putString(KEY_TITLE, DeviceTitlePlan.clean(snap.get("title")))
                 .apply()
             // /mobile's quick settings panel: the parent's top-level quickSettings; kiosk.on('quickSettings') when it changes.
@@ -689,12 +698,9 @@ object DeviceSync {
      * A reserve id while the active visit has no stored reservation is refused.
      */
     private fun onHolLogout(cmd: JSONObject, fromTopLevel: Boolean) {
-        if (HolDevice.on(app) && !fromTopLevel) {
-            Log.i(TAG, "Ignored holLogout (house top-level command only)")
-            return
-        }
         val reserve = cmd.optString("reserveId").takeIf { it.isNotBlank() && !cmd.isNull("reserveId") }
-        when (HolLoginPlan.logout(reserve, HolVisit.visiting(app), HolVisit.reserveId(app), HolLogin.inFlightReserveId)) {
+        val inFlight = HolLogin.inFlightReserveId ?: lastSessionReserveId
+        when (HolLoginPlan.logout(reserve, HolVisit.visiting(app), HolVisit.reserveId(app), if (HolLogin.inFlight) inFlight else null)) {
             HolLoginPlan.Logout.END -> {
                 if (HolLogin.inFlight) HolLogin.cancelInFlight()
                 HolVisit.end(app, "house")
@@ -702,16 +708,14 @@ object DeviceSync {
             }
             HolLoginPlan.Logout.CANCEL_LOGIN -> {
                 HolLogin.cancelInFlight()
-                if (HolVisit.visiting(app) && HolVisit.reserveId(app) == reserve) HolVisit.end(app, "house")
+                if (HolVisit.visiting(app) && (HolVisit.reserveId(app) == null || HolVisit.reserveId(app) == reserve)) {
+                    HolVisit.end(app, "house")
+                }
                 reportRemote(cmd, true, "")
             }
             HolLoginPlan.Logout.IGNORE -> {
                 Log.i(TAG, "Ignored holLogout for another reservation")
                 reportRemote(cmd, true, HolLoginPlan.WHY_IGNORED)
-            }
-            HolLoginPlan.Logout.REFUSE -> {
-                Log.i(TAG, "Refused holLogout: active visit has no reserveId")
-                reportRemote(cmd, false, HolLoginPlan.WHY_UNKNOWN)
             }
         }
     }

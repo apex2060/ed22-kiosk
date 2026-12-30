@@ -358,7 +358,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             }
             "policyGet" -> call.ok(DeviceSync.policyInfo(activity))
             "holEnd" -> {
-                HolVisit.end(activity, args.optString("reason").takeIf { it.isNotBlank() && !args.isNull("reason") })
+                HolVisit.end(activity, args.optString("reason").takeIf { it.isNotBlank() && !args.isNull("reason") }, pageInitiated = true)
                 call.ok(true)
             }
             "holSetVisit" -> {

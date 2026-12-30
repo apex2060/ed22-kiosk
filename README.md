@@ -270,8 +270,8 @@ A house tablet lists `'holLogin'` on the explorer doc's top-level `features`. Fa
 The command is top-level only: `{id, type: 'holLogin', loginId, at}`. The custom token is not in the command.
 The tablet claims it with its hol-device token, keeps it in memory, and emits `kiosk.on('holLogin', {loginId})` with no token.
 Only the top frame of `/mobile` may call `kiosk.hol.takeLogin()` (once) or `kiosk.hol.loginResult(loginId, ok, why)`.
-An untaken token expires after 120 seconds. If `/mobile` takes it and never answers, the login fails after 20 seconds.
-`kiosk.hol.setVisit` accepts `reserveId`. A `holLogout` with a different `reserveId` is ignored. If the active visit has no `reserveId`, a scoped logout is refused (`unknown visit`). A logout with no `reserveId` still ends the current visit.
+An untaken token expires after 30 seconds. If `/mobile` takes it and never answers, the login fails after 20 seconds.
+`kiosk.hol.setVisit` accepts `reserveId`. A `holLogout` is ignored only when both reserve ids exist and differ. If either id is missing, logout ends the current visit. A logout with no `reserveId` still ends the current visit. An ignored scoped logout is not passed to the page as `policy.command`.
 Visit end deletes top-level `session` only when that session belongs to the visit that ended, and not while a login is in flight.
 
 ### Remote camera photo

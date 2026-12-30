@@ -42,13 +42,29 @@ class HolLoginPlanTest {
         assertNull(HolLoginPlan.refuseVisit(false, null, "res2"))
     }
 
-    @Test fun scopedLogoutDoesNotEndAnotherOrUnknownVisit() {
+    @Test fun scopedLogoutIgnoresOnlyWhenBothIdsDiffer() {
         assertEquals(HolLoginPlan.Logout.END, HolLoginPlan.logout(null, true, "res1", null))
         assertEquals(HolLoginPlan.Logout.END, HolLoginPlan.logout("res1", true, "res1", null))
         assertEquals(HolLoginPlan.Logout.IGNORE, HolLoginPlan.logout("res2", true, "res1", null))
-        assertEquals(HolLoginPlan.Logout.REFUSE, HolLoginPlan.logout("res1", true, null, null))
+        assertEquals(HolLoginPlan.Logout.END, HolLoginPlan.logout("res1", true, null, null))
         assertEquals(HolLoginPlan.Logout.CANCEL_LOGIN, HolLoginPlan.logout("res1", false, null, "res1"))
+        assertEquals(HolLoginPlan.Logout.IGNORE, HolLoginPlan.logout("res2", false, null, "res1"))
         assertEquals(HolLoginPlan.Logout.IGNORE, HolLoginPlan.logout("res2", false, null, null))
+        val ignored = JSONObject().put("type", "holLogout").put("reserveId", "res2")
+        assertTrue(HolLoginPlan.hideLogoutFromPage(ignored, true, "res1", null))
+        val legacy = JSONObject().put("type", "holLogout")
+        assertFalse(HolLoginPlan.hideLogoutFromPage(legacy, true, "res1", null))
+    }
+
+    @Test fun pageHoldAndClaimCode() {
+        assertTrue(HolLoginPlan.holdPageOnEnd(true, true, "res1", "res1"))
+        assertFalse(HolLoginPlan.holdPageOnEnd(false, true, "res1", "res1"))
+        assertFalse(HolLoginPlan.holdPageOnEnd(true, true, "res1", "res2"))
+        assertFalse(HolLoginPlan.holdPageOnEnd(true, true, null, "res1"))
+        assertEquals("expired", HolLoginPlan.claimWhy(JSONObject().put("code", "expired").put("error", "Login expired")))
+        assertEquals("Login expired", HolLoginPlan.claimWhy(JSONObject().put("error", "Login expired")))
+        assertEquals("claim", HolLoginPlan.claimWhy(null))
+        assertEquals(30_000L, HolLoginPlan.TOKEN_TTL_MS)
     }
 
     @Test fun sessionClearKeepsAnInFlightOrNewerSession() {

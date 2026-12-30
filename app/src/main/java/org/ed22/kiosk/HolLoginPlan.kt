@@ -14,7 +14,7 @@ object HolLoginPlan {
 
     const val MAX_AGE_MS = 120_000L
     const val MAX_FUTURE_MS = 60_000L
-    const val TOKEN_TTL_MS = 120_000L
+    const val TOKEN_TTL_MS = 30_000L
     const val RESULT_TIMEOUT_MS = 20_000L
 
     const val WHY_STALE = "stale"
@@ -32,7 +32,7 @@ object HolLoginPlan {
     const val PHASE_SIGNING = "signingIn"
     const val PHASE_DONE = "done"
 
-    enum class Logout { END, IGNORE, REFUSE, CANCEL_LOGIN }
+    enum class Logout { END, IGNORE, CANCEL_LOGIN }
 
     fun accepts(holOn: Boolean, fromTopLevel: Boolean, type: String?): Boolean =
         holOn && fromTopLevel && type == TYPE
@@ -79,17 +79,36 @@ object HolLoginPlan {
     fun tokenExpired(claimedAt: Long, nowMs: Long): Boolean = nowMs - claimedAt >= TOKEN_TTL_MS
 
     /**
-     * Scoped logout. A reserve id with no known active reservation is refused, so a newer family is not signed out.
-     * A blank reserve id keeps the legacy "end the current visit" behavior.
+     * Scoped logout. Ignore only when both reserve ids exist and differ, matching /mobile.
+     * A missing id on either side falls back to ending the current visit.
+     * A blank command reserve id keeps the legacy "end the current visit" behavior.
      */
     fun logout(cmdReserveId: String?, visiting: Boolean, activeReserveId: String?, inFlightReserveId: String?): Logout {
         val want = cmdReserveId?.trim().orEmpty()
         if (want.isEmpty()) return Logout.END
         if (!inFlightReserveId.isNullOrBlank() && inFlightReserveId == want) return Logout.CANCEL_LOGIN
-        if (!visiting) return Logout.IGNORE
-        if (activeReserveId.isNullOrBlank()) return Logout.REFUSE
-        if (activeReserveId != want) return Logout.IGNORE
+        if (!visiting && inFlightReserveId.isNullOrBlank()) return Logout.IGNORE
+        if (!activeReserveId.isNullOrBlank() && activeReserveId != want) return Logout.IGNORE
+        if (!inFlightReserveId.isNullOrBlank() && inFlightReserveId != want) return Logout.IGNORE
         return Logout.END
+    }
+
+    /** An ignored scoped logout must not reach /mobile as policy.command. */
+    fun hideLogoutFromPage(cmd: JSONObject?, visiting: Boolean, activeReserveId: String?, inFlightReserveId: String?): Boolean {
+        if (cmd?.optString("type") != LOGOUT) return false
+        val reserve = cmd.optString("reserveId").takeIf { it.isNotBlank() && !cmd.isNull("reserveId") }
+        return logout(reserve, visiting, activeReserveId, inFlightReserveId) == Logout.IGNORE
+    }
+
+    /** Keep the page only for a page-initiated end of the same reservation as the in-flight login. */
+    fun holdPageOnEnd(pageInitiated: Boolean, loginInFlight: Boolean, visitReserveId: String?, loginReserveId: String?): Boolean =
+        pageInitiated && loginInFlight && !visitReserveId.isNullOrBlank() && visitReserveId == loginReserveId
+
+    /** Prefer the server `code` over its `error` text. */
+    fun claimWhy(body: JSONObject?): String {
+        val code = body?.optString("code")?.takeIf { it.isNotBlank() && body.isNull("code").not() }
+        if (code != null) return code
+        return body?.optString("error")?.takeIf { it.isNotBlank() } ?: WHY_CLAIM
     }
 
     /**

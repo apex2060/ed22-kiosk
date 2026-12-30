@@ -149,17 +149,17 @@ object HolVisit {
      * kiosk.hol.end({reason}): wipe the visitor's page session, drop their policy, keep the house signed in.
      * Safe to call more than once. Runs on the main thread.
      */
-    fun end(ctx: Context, reason: String?) {
+    fun end(ctx: Context, reason: String?, pageInitiated: Boolean = false) {
         val c = ctx.applicationContext
         val why = reason?.takeIf { it.isNotBlank() } ?: "ended"
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { end(c, why) }
+            handler.post { end(c, why, pageInitiated) }
             return
         }
         if (ending) return
         ending = true
         try {
-            endNow(c, why)
+            endNow(c, why, pageInitiated)
         } finally {
             ending = false
         }
@@ -176,12 +176,13 @@ object HolVisit {
         end(ctx, "login failed")
     }
 
-    private fun endNow(ctx: Context, why: String) {
+    private fun endNow(ctx: Context, why: String, pageInitiated: Boolean) {
         val was = visiting(ctx)
         val endDetail = explorerState(ctx)
         val endedReserve = reserveId(ctx)
         val endedLogin = loginId(ctx)
-        val holdPage = HolLogin.inFlight
+        val holdPage = HolLoginPlan.holdPageOnEnd(pageInitiated, HolLogin.inFlight, endedReserve, HolLogin.inFlightReserveId)
+        if (HolLogin.inFlight && !holdPage) HolLogin.cancelInFlight()
         disarmed(ctx)
 
         // 1. WebView state (IndexedDB / Firebase web session, cookies, cache, history), including popups.
