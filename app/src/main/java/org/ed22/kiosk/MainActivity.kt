@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.text.format.DateFormat
 import android.graphics.Bitmap
@@ -224,6 +225,7 @@ class MainActivity : AppCompatActivity() {
         hideSystemUi()
         current = this
         DeviceSync.applyHolLevels(this)
+        applyHouseRotation()
         ReturnService.start(this)
         DeviceSync.addListener(policyListener)
         DeviceSync.timeListeners += timeListener
@@ -313,6 +315,7 @@ class MainActivity : AppCompatActivity() {
         AppUsage.end(this)
         if (!::webView.isInitialized) return
         inForeground = true
+        applyHouseRotation()
         DeviceSync.onKioskInFront()
         handler.removeCallbacks(foreignCheck)
         hideSystemUi()
@@ -1053,6 +1056,17 @@ class MainActivity : AppCompatActivity() {
         closePopup()
         if (!::webView.isInitialized) return
         webView.loadUrl(KioskConfig.START_URL)
+        applyHouseRotation()
+    }
+
+    /** House tablets with an explicit `quickSettings.rotationLock`: apply it even on the idle sign-in screen. */
+    fun applyHouseRotation() {
+        val mode = HolRotationPlan.nativeMode(HolDevice.on(this), DeviceSync.rawQuickSettings(this)) ?: return
+        requestedOrientation = if (mode == HolRotationPlan.AUTO) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
     }
 
     /** End of a House of Learning visit: clear cache/history/form data on the main WebView and any popup. */

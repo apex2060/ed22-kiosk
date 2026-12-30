@@ -183,6 +183,7 @@ object HolVisit {
         prefs(ctx).edit().putBoolean(KEY_VISITOR, false).remove(KEY_ENDS).remove(KEY_WARN_MIN).remove(KEY_WARNED_FOR).commit()
         DeviceSync.dropLocalPolicy(ctx)
         DeviceSync.applyHolLevels(ctx)
+        MainActivity.current?.applyHouseRotation()
 
         if (was) {
             KioskLog.add(ctx, HolPlan.LOG_KIND, HolPlan.endLog(why), important = true)

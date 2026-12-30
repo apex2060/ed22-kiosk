@@ -598,11 +598,14 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     }
 
     private fun setOrientation(orientation: String): String {
-        activity.requestedOrientation = when (orientation) {
+        if (orientation != "portrait" && orientation != "landscape" && orientation != "auto") {
+            throw IllegalArgumentException("Orientation must be portrait, landscape or auto")
+        }
+        val applied = HolRotationPlan.pageRequest(HolDevice.on(activity), DeviceSync.rawQuickSettings(activity), orientation)
+        activity.requestedOrientation = when (applied) {
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            "auto" -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            else -> throw IllegalArgumentException("Orientation must be portrait, landscape or auto")
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         return orientation
     }
