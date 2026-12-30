@@ -114,6 +114,7 @@ object HolVisit {
         DeviceSync.applyPolicyNow()
         if (prev == null) DeviceSync.applyHolLevels(c)
         arm(c)
+        CameraPhoto.onVisitOrChildChanged()
         if (HolPlan.isExtension(prev, visit.endsAtMs)) {
             KioskLog.add(c, HolPlan.LOG_KIND, "HOL visit extended")
         } else {
@@ -218,6 +219,7 @@ object HolVisit {
         }
         ed.commit()
         if (args.has("activeStudentId")) DeviceSync.setActiveChild(c, sid)
+        CameraPhoto.onVisitOrChildChanged()
         if (args.has("current")) {
             if (args.isNull("current")) p.edit().remove(KEY_CURRENT).commit()
             else p.edit().putString(KEY_CURRENT, args.opt("current").toString()).commit()
