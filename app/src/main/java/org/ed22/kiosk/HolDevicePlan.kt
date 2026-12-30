@@ -55,9 +55,20 @@ object HolDevicePlan {
         return policy
     }
 
+    /**
+     * The page-pushed policy stored by kiosk.policy.set: drop doc-owned keys. On a house tablet also drop
+     * `tools`, which only the house explorer doc may set.
+     */
+    fun localPolicy(p: JSONObject, holOn: Boolean): JSONObject {
+        val local = JSONObject(p.toString()).apply { remove("locked"); remove("command"); remove("hol"); remove("dns") }
+        if (holOn) local.remove("tools")
+        return local
+    }
+
     /** Top-level fields written to the group explorer doc (no status.*, no screenshot, no tool totals). */
     val EXPLORER_FIELDS = setOf(
         "online", "appVersion", "battery", "visiting", "name", "current", "activeStudentId", "last", "updatedOn",
+        "brightness", "volume",
     )
 
     fun auditDetail(deviceId: String, title: String?, name: String?, current: Any?): Map<String, Any?> = mapOf(

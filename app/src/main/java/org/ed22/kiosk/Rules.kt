@@ -137,11 +137,13 @@ object Rules {
      * The policy in force and its source: the [local] one (kiosk.policy.set) when its `rev` is higher than the
      * [doc]'s, else the doc's (ties and missing revs go to the doc). `locked`, `command`, `hol` and `dns` (the web
      * filter, which only the Ed22 cloud writes) always come from the doc. DeviceSync.policy() then overlays the parent-menu hol.on flag, which is the source
-     * of truth for House of Learning mode (including when signed out).
+     * of truth for House of Learning mode (including when signed out). During a visit a non-empty house
+     * `tools` list is also copied from the doc.
      *
      * [visit]: a House of Learning visit is in progress. The visiting family's local policy (allowedApps, deviceTime,
      * per-child rules) is enforced even when the house doc's `rev` is newer; locked / command / hol still come from
-     * the house doc. With no local policy, the house doc is used.
+     * the house doc. With no local policy, the house doc is used. A non-empty house `tools` list also stays, so a
+     * visiting family's local policy cannot lift the house tool limit.
      */
     fun pickPolicy(doc: JSONObject?, local: JSONObject?, visit: Boolean = false): Pair<JSONObject, String> {
         val d = doc ?: JSONObject()
@@ -153,6 +155,7 @@ object Rules {
         d.opt("command")?.let { p.put("command", it) }
         d.opt("hol")?.let { p.put("hol", it) }
         d.opt("dns")?.let { p.put("dns", it) }
+        if (visit) d.optJSONArray("tools")?.takeIf { it.length() > 0 }?.let { p.put("tools", it) }
         return p to "local"
     }
 

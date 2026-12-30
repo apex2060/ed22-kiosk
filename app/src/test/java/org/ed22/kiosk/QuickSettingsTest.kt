@@ -15,7 +15,7 @@ class QuickSettingsTest {
     @Test
     fun missingOrBadKeysAreDefaults() {
         val d = QuickSettingsPlan.allowed(null)
-        assertEquals(QuickSettingsPlan.Allowed(brightness = true, volume = true, switchAccounts = false, studentIds = emptyList()), d)
+        assertEquals(QuickSettingsPlan.Allowed(brightness = true, volume = true, switchAccounts = false, studentIds = emptyList(), defaultView = "auto", rotationLock = true), d)
         assertEquals(d, QuickSettingsPlan.allowed(JSONObject()))
         assertEquals(d, QuickSettingsPlan.allowed(JSONObject().put("brightness", "no").put("volume", 0).put("studentIds", "abc")))
         assertEquals(d, QuickSettingsPlan.load(null))
@@ -32,9 +32,25 @@ class QuickSettingsTest {
         assertEquals(listOf("s1", "s2"), a.studentIds)
         val j = a.toJson()
         assertFalse(j.getBoolean("wifi"))
-        assertEquals(setOf("brightness", "volume", "wifi", "switchAccounts", "studentIds"), j.keySet())
+        assertEquals(setOf("brightness", "volume", "wifi", "switchAccounts", "studentIds", "defaultView", "rotationLock"), j.keySet())
+        assertEquals("auto", a.defaultView); assertTrue(a.rotationLock)
         // The cached copy (prefs) reads back the same.
         assertEquals(a, QuickSettingsPlan.load(j.toString()))
+    }
+
+    @Test
+    fun defaultViewAndRotationLockPassThroughWithoutChangingOtherFlags() {
+        val onlyHouse = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "little").put("rotationLock", false))
+        assertEquals("little", onlyHouse.defaultView); assertFalse(onlyHouse.rotationLock)
+        assertTrue(onlyHouse.brightness); assertTrue(onlyHouse.volume)
+        assertFalse(onlyHouse.switchAccounts); assertEquals(emptyList<String>(), onlyHouse.studentIds)
+        val bad = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "huge").put("rotationLock", "no"))
+        assertEquals("auto", bad.defaultView); assertTrue(bad.rotationLock)
+        val big = QuickSettingsPlan.allowed(JSONObject().put("defaultView", "big").put("brightness", false))
+        assertEquals("big", big.defaultView); assertFalse(big.brightness); assertTrue(big.rotationLock)
+        val j = onlyHouse.toJson()
+        assertEquals("little", j.getString("defaultView")); assertFalse(j.getBoolean("rotationLock"))
+        assertEquals(onlyHouse, QuickSettingsPlan.load(j.toString()))
     }
 
     @Test

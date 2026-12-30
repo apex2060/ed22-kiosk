@@ -16,12 +16,18 @@ object QuickSettingsPlan {
     const val BRIGHTNESS_MIN = 0.05
     const val BRIGHTNESS_STEP = 0.05
 
+    /** Valid `quickSettings.defaultView` values; anything else keeps [DEFAULT_VIEW]. */
+    val DEFAULT_VIEWS = setOf("auto", "little", "big")
+    const val DEFAULT_VIEW = "auto"
+
     /** The parent's setting; Wi-Fi is never allowed on a tablet (the bridge cannot scan or join). Missing keys = defaults. */
     data class Allowed(
         val brightness: Boolean = true,
         val volume: Boolean = true,
         val switchAccounts: Boolean = false,
         val studentIds: List<String> = emptyList(),
+        val defaultView: String = DEFAULT_VIEW,
+        val rotationLock: Boolean = true,
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("brightness", brightness)
@@ -29,6 +35,8 @@ object QuickSettingsPlan {
             .put("wifi", false)
             .put("switchAccounts", switchAccounts)
             .put("studentIds", JSONArray(studentIds))
+            .put("defaultView", defaultView)
+            .put("rotationLock", rotationLock)
     }
 
     /** The doc's `quickSettings` (or the cached copy) as [Allowed]; anything that is not a boolean / string id keeps its default. */
@@ -37,11 +45,14 @@ object QuickSettingsPlan {
         if (raw == null) return d
         fun flag(key: String, default: Boolean) = raw.opt(key) as? Boolean ?: default
         val ids = raw.optJSONArray("studentIds")
+        val view = (raw.opt("defaultView") as? String)?.takeIf { it in DEFAULT_VIEWS } ?: d.defaultView
         return Allowed(
             brightness = flag("brightness", d.brightness),
             volume = flag("volume", d.volume),
             switchAccounts = flag("switchAccounts", d.switchAccounts),
             studentIds = if (ids == null) d.studentIds else (0 until ids.length()).mapNotNull { (ids.opt(it) as? String)?.takeIf(String::isNotBlank) },
+            defaultView = view,
+            rotationLock = flag("rotationLock", d.rotationLock),
         )
     }
 

@@ -62,6 +62,8 @@ object DeviceSync {
     private const val KEY_LOCAL_POLICY = "localPolicy"
     /** The doc's top-level quickSettings, normalized (QuickSettingsPlan), so /mobile's panel works offline. */
     private const val KEY_QUICK = "quickSettings"
+    /** House explorer `defaults.brightness` / `defaults.volume`, kept across HOL visit wipes. */
+    private const val KEY_DEFAULTS = "holDefaults"
     private const val KEY_COMMAND = "lastCommandId"
     /** Hash of the installedApps last written to the device doc (packages + versionCodes + labels). */
     private const val KEY_APPS_HASH = "installedAppsHash"
@@ -142,7 +144,7 @@ object DeviceSync {
         if (!HolDevicePlan.canSetLocalPolicy(isSignedIn(), HolDevice.on(ctx))) {
             throw IllegalStateException("Not signed in")
         }
-        val local = JSONObject(p.toString()).apply { remove("locked"); remove("command"); remove("hol"); remove("dns") }
+        val local = HolDevicePlan.localPolicy(p, HolDevice.on(ctx))
         prefs(ctx).edit().putString(KEY_LOCAL_POLICY, local.toString()).commit()
         applyPolicy()
         return JSONObject().put("rev", policyRev(ctx)).put("source", policySource(ctx))
@@ -184,7 +186,7 @@ object DeviceSync {
         auth.signOut()
         // Visit timers are cleared; the parent-menu hol.on flag and group path are in a different file and stay.
         HolVisit.clearLocal(app)
-        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
+        prefs(app).edit().remove(KEY_DOC).remove(KEY_POLICY).remove(KEY_TITLE).remove(KEY_QUICK).remove(KEY_DEFAULTS).remove(KEY_LOCAL_POLICY).remove(KEY_APPS_HASH).remove(KEY_USAGE_HASH).remove(KEY_CHILD_USAGE_HASH).remove(KEY_LOG_HASH).remove(KEY_TIME_HASH).remove(KEY_LOCAL_EXTRA).apply()
         listenerStatus = "Not signed in"
         applyPolicy()
     }
@@ -258,6 +260,8 @@ object DeviceSync {
                 prefs(app).edit().putString(KEY_QUICK, quick.toJson().toString()).apply()
                 quickSettingsListeners.toList().forEach { runCatching { it(quick) } }
             }
+            // House persistent brightness / volume. Cached like dns; visit wipes leave the cache alone.
+            val defaultsChanged = HolDevice.on(app) && cacheHolDefaults(toJson(snap.get("defaults")) as? JSONObject)
             // Web filter: policy.dns always comes from the doc (kiosk.policy.set never carries it) and is kept in its own
             // prefs, which sign-out and the HOL visit wipe leave alone. Before applyPolicy, so the browser limits are current.
             DnsFilter.onDocPolicy(app, policy.optJSONObject("dns"))
@@ -269,8 +273,38 @@ object DeviceSync {
             }
             // Policy first, so an openApp in the same snapshot sees the new allowedApps (the other commands don't read it).
             applyPolicy()
-            runCommand(policy.optJSONObject("command"))
+            val cmd = policy.optJSONObject("command")
+            val lastCommandId = prefs(app).getString(KEY_COMMAND, null)
+            runCommand(cmd)
+            if (defaultsChanged && !HolDefaultsPlan.commandOverrides(
+                    cmd, lastCommandId, System.currentTimeMillis(), locked = policy(app).optBoolean("locked", false),
+                )
+            ) {
+                applyHolDefaults()
+            }
         }
+    }
+
+    /** Cache house `defaults` when they change. Returns true when the stored copy changed. */
+    private fun cacheHolDefaults(raw: JSONObject?): Boolean {
+        val next = HolDefaultsPlan.parse(raw).toJson().toString()
+        val p = prefs(app)
+        if (p.getString(KEY_DEFAULTS, null) == next) return false
+        p.edit().putString(KEY_DEFAULTS, next).apply()
+        return true
+    }
+
+    /**
+     * Re-apply cached house brightness / volume. No-op on family tablets, when nothing is cached,
+     * or when a default is absent (today's live level stays). Does not touch mute.
+     */
+    fun applyHolDefaults(ctx: Context = app) {
+        if (!HolDevice.on(ctx)) return
+        val d = HolDefaultsPlan.load(prefs(ctx).getString(KEY_DEFAULTS, null))
+        if (!d.any) return
+        d.brightness?.let { DeviceControls.setBrightness(it) }
+        d.volume?.let { DeviceControls.setVolume(ctx, RemoteControl.VolumeChange(it, muted = null)) }
+        reportSoon()
     }
 
     private var reportedPolicy: String? = null
@@ -1174,7 +1208,8 @@ object DeviceSync {
 
     /**
      * Group explorer doc: top-level online / appVersion / battery / visiting / name / current /
-     * activeStudentId / last / updatedOn only. No screenshot, no tool-usage totals, no personal status.*.
+     * activeStudentId / last / brightness / volume / updatedOn. No mute, no screenshot, no tool-usage
+     * totals, no personal status.*. /me family tablets keep brightness / volume under status.*.
      */
     private fun reportExplorer(ctx: Context): com.google.android.gms.tasks.Task<Void>? {
         val ref = HolDevice.explorerRef(ctx) ?: return null
@@ -1191,6 +1226,10 @@ object DeviceSync {
         fields["last"] = hol.last ?: FieldValue.delete()
         fields["dns"] = DnsFilter.statusMap(ctx)
         fields["features"] = FieldValue.arrayUnion(DnsPlan.FEATURE)
+        // Same names /me reads under status.*; house docs keep live levels at the top level (like battery).
+        val levels = DeviceControls.status(ctx)
+        fields["brightness"] = levels.getValue("brightness")
+        fields["volume"] = levels.getValue("volume")
         fields["updatedOn"] = FieldValue.serverTimestamp()
         return ref.update(fields)
             .addOnFailureListener { e -> Log.w(TAG, "explorer status update failed", e) }
