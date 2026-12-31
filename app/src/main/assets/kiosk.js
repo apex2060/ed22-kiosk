@@ -38,6 +38,13 @@
     if (msg.event === 'midiClose' && typeof kiosk.midi.onclose === 'function') {
       try { kiosk.midi.onclose(); } catch (e) { console.error(e); }
     }
+    // kiosk.ble callbacks (kiosk.on('ble' | 'bleClose' | 'bleScan') listeners above also fire).
+    if (msg.event === 'ble' && typeof kiosk.ble.onmessage === 'function') {
+      try { kiosk.ble.onmessage(msg.data); } catch (e) { console.error(e); }
+    }
+    if (msg.event === 'bleClose' && typeof kiosk.ble.onclose === 'function') {
+      try { kiosk.ble.onclose(msg.data); } catch (e) { console.error(e); }
+    }
     // Legacy window.Android NFC callback: nfcScanResult(url, or the tag id when there is no URL).
     if (msg.event === 'nfc' && typeof window.nfcScanResult === 'function') {
       try { window.nfcScanResult(msg.data.url || msg.data.id); } catch (e) { console.error(e); }
@@ -98,6 +105,31 @@
       open: function (opts) { return call('midiOpen', opts || {}); },
       send: function (bytes) { return call('midiSend', { data: Array.prototype.slice.call(bytes || []) }); },
       close: method('midiClose'),
+      onmessage: null,
+      onclose: null
+    },
+
+    // Generic Bluetooth LE GATT bridge (also backs the document-start navigator.bluetooth shim).
+    ble: {
+      available: method('bleAvailable'),
+      getDevices: method('bleGetDevices'),
+      startScan: function (opts) { return call('bleStartScan', opts || {}); },
+      stopScan: method('bleStopScan'),
+      open: function (opts) { return call('bleOpen', opts || {}); },
+      write: function (opts) {
+        opts = opts || {};
+        return call('bleWrite', {
+          deviceId: opts.deviceId,
+          service: opts.service,
+          characteristic: opts.characteristic,
+          data: Array.prototype.slice.call(opts.data || []),
+          withResponse: opts.withResponse !== false
+        });
+      },
+      read: function (opts) { return call('bleRead', opts || {}); },
+      subscribe: function (opts) { return call('bleSubscribe', opts || {}); },
+      unsubscribe: function (opts) { return call('bleUnsubscribe', opts || {}); },
+      close: function (opts) { return call('bleClose', opts || {}); },
       onmessage: null,
       onclose: null
     },
