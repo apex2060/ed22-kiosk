@@ -116,6 +116,11 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     private val midi = MidiBridge(activity) { event, data ->
         midiProxy?.let { send(it, JSONObject().put("event", event).put("data", data)) }
     }
+    /** kiosk.ble events go to the frame that scanned/opened the device, so iframes work too. */
+    private var bleProxy: JavaScriptReplyProxy? = null
+    private val ble = BleBridge(activity) { event, data ->
+        bleProxy?.let { send(it, JSONObject().put("event", event).put("data", data)) }
+    }
     private var lastBattery: String? = null
     private var lastNetwork: String? = null
     private val policyListener: (JSONObject) -> Unit = { policy -> emit("policy", policy) }
@@ -146,7 +151,8 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             return
         }
         WebViewCompat.addWebMessageListener(webView, OBJECT_NAME, KioskConfig.BRIDGE_ORIGIN_RULES, this)
-        val shim = activity.assets.open("kiosk.js").bufferedReader().use { it.readText() }
+        val shim = activity.assets.open("kiosk.js").bufferedReader().use { it.readText() } + "\n" +
+            activity.assets.open("ble-shim.js").bufferedReader().use { it.readText() }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, shim, KioskConfig.BRIDGE_ORIGIN_RULES)
         } else {
@@ -180,6 +186,9 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         sensors.clearAll()
         midi.close(notify = false)
         midiProxy = null
+        ble.stopScan()
+        ble.close(deviceId = null, notify = false)
+        bleProxy = null
         injectFallback(webView, url)
     }
 
@@ -209,6 +218,7 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
         DeviceSync.quickSettingsListeners -= quickSettingsListener
         sensors.clearAll()
         midi.destroy()
+        ble.destroy()
         try {
             activity.unregisterReceiver(batteryReceiver)
             activity.unregisterReceiver(screenReceiver)
@@ -404,6 +414,22 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
             }
             "midiSend" -> call.ok(midi.send(MidiPlan.bytes(args.optJSONArray("data"))))
             "midiClose" -> call.ok(midi.close(notify = false))
+            "bleAvailable" -> call.ok(ble.available())
+            "bleGetDevices" -> call.ok(ble.getDevices())
+            "bleStartScan" -> {
+                bleProxy = call.proxy
+                ble.startScan(args, { call.ok(it) }, { call.fail(it) })
+            }
+            "bleStopScan" -> call.ok(ble.stopScan())
+            "bleOpen" -> {
+                bleProxy = call.proxy
+                ble.open(args, { call.ok(it) }, { call.fail(it) })
+            }
+            "bleWrite" -> ble.write(args, { call.ok(it) }, { call.fail(it) })
+            "bleRead" -> ble.read(args, { call.ok(it) }, { call.fail(it) })
+            "bleSubscribe" -> ble.subscribe(args, enable = true, { call.ok(it) }, { call.fail(it) })
+            "bleUnsubscribe" -> ble.subscribe(args, enable = false, { call.ok(it) }, { call.fail(it) })
+            "bleClose" -> call.ok(ble.close(args.optString("deviceId", "").ifBlank { null }, notify = false))
             else -> call.fail("Unknown kiosk method: $method")
         }
     }
@@ -476,7 +502,9 @@ class KioskBridge(private val activity: MainActivity) : WebViewCompat.WebMessage
     // --- permissions and location ---
 
     private fun permissionStatus(): JSONObject = JSONObject().apply {
-        PERMISSION_NAMES.forEach { (name, perms) -> put(name, perms.any(activity::isGranted)) }
+        PERMISSION_NAMES.forEach { (name, perms) ->
+            put(name, if (name == "bluetooth") perms.all(activity::isGranted) else perms.any(activity::isGranted))
+        }
     }
 
     private fun requestPermissions(args: JSONObject, call: Call) {
